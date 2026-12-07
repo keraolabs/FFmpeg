@@ -183,7 +183,7 @@ void ff_configure_buffers_for_index(AVFormatContext *s, int64_t time_tolerance)
     av_assert0(time_tolerance >= 0);
 
     if (!proto) {
-        av_log(s, AV_LOG_INFO,
+        av_log(s, s->flags & AVFMT_FLAG_CUSTOM_IO ? AV_LOG_DEBUG : AV_LOG_INFO,
                "Protocol name not provided, cannot determine if input is local or "
                "a network protocol, buffers and access patterns cannot be configured "
                "optimally without knowing the protocol\n");
