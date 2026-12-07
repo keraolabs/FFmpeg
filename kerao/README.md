@@ -1,6 +1,6 @@
 # kerao
 
-Builds FFmpeg's LGPL `libavutil`, `libavcodec`, `libavformat` and `libswresample` for Apple platforms. This branch holds everything a rebuild needs: the build script, the committed configure output, the codec list with its research and the required-reason API records. It also carries one patch to FFmpeg's own sources, the [stream read](#stream-read).
+Builds FFmpeg's LGPL `libavutil`, `libavcodec`, `libavformat` and `libswresample` for Apple platforms. This branch holds everything a rebuild needs: the build script, the committed configure output, the codec list with its research and the required-reason API records. It also carries two minimal patches to FFmpeg's own sources: the [stream read](#stream-read) and local scheme recognition in `ff_configure_buffers_for_index()` for `AVFMT_FLAG_CUSTOM_IO` callers built without protocols.
 
 ## Prerequisites
 
