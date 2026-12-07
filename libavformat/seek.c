@@ -22,7 +22,6 @@
 #include <stdint.h>
 
 #include "libavutil/avassert.h"
-#include "libavutil/avstring.h"
 #include "libavutil/mathematics.h"
 #include "libavutil/mem.h"
 #include "libavutil/timestamp.h"
@@ -182,15 +181,6 @@ void ff_configure_buffers_for_index(AVFormatContext *s, int64_t time_tolerance)
     FFIOContext *ctx;
 
     av_assert0(time_tolerance >= 0);
-
-    if (!proto && (s->flags & AVFMT_FLAG_CUSTOM_IO) && s->url) {
-        if (av_strstart(s->url, "file:", NULL))
-            proto = "file";
-        else if (av_strstart(s->url, "pipe:", NULL))
-            proto = "pipe";
-        else if (av_strstart(s->url, "cache:", NULL))
-            proto = "cache";
-    }
 
     if (!proto) {
         av_log(s, AV_LOG_INFO,
