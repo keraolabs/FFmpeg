@@ -222,11 +222,15 @@ Enabled encoders:
 Enabled hwaccels:
 
 Enabled parsers:
-aac_latm                mlp
-ac3                     vp9
+aac                     flac                    opus
+aac_latm                mlp                     vorbis
+ac3                     mpegaudio               vp9
 
 Enabled demuxers:
-mov
+aac                     caf                     ogg
+aiff                    flac                    wav
+ape                     mov                     wv
+asf                     mp3
 
 Enabled muxers:
 
