@@ -220,15 +220,20 @@ Enabled encoders:
 Enabled hwaccels:
 
 Enabled parsers:
-aac                     flac                    opus
-aac_latm                mlp                     vorbis
-ac3                     mpegaudio               vp9
+aac                     h264                    opus
+aac_latm                hevc                    vc1
+ac3                     mlp                     vorbis
+av1                     mpeg4video              vp9
+dca                     mpegaudio
+flac                    mpegvideo
 
 Enabled demuxers:
-aac                     caf                     ogg
-aiff                    flac                    wav
-ape                     mov                     wv
-asf                     mp3
+aac                     flac                    mpegts
+aiff                    flv                     ogg
+ape                     matroska                wav
+asf                     mov                     wv
+avi                     mp3
+caf                     mpegps
 
 Enabled muxers:
 
@@ -237,7 +242,7 @@ Enabled protocols:
 Enabled filters:
 
 Enabled bsfs:
-media100_to_mjpegb      vp9_superframe_split
+extract_extradata       media100_to_mjpegb      vp9_superframe_split
 
 Enabled indevs:
 

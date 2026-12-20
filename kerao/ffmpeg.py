@@ -28,11 +28,18 @@ CONFIGURED_DECODER = re.compile(r"^#define CONFIG_(\w+)_DECODER 1$", re.MULTILIN
 EXCLUDED_LIBRARIES = ("avdevice", "avfilter", "swscale")
 EXTERNAL_LIBRARIES = ("libdav1d", "libuavs3d", "zlib")
 EXTERNAL_DECODERS = ("libdav1d", "libuavs3d")
-DEMUXERS = ("aac", "aiff", "ape", "asf", "caf", "flac", "mov", "mp3", "ogg", "wav", "wv")
-PARSERS = dict.fromkeys(
-    ("aac", "aac_latm", "ac3", "flac", "mlp", "mpegaudio", "opus", "vorbis", "vp9"), ""
+DEMUXERS = (
+    "aac", "aiff", "ape", "asf", "avi", "caf", "flac", "flv", "matroska",
+    "mov", "mp3", "mpegps", "mpegts", "ogg", "wav", "wv",
 )
-BSFS: dict[str, str] = {}
+PARSERS = dict.fromkeys(
+    (
+        "aac", "aac_latm", "ac3", "av1", "dca", "flac", "h264", "hevc",
+        "mlp", "mpeg4video", "mpegaudio", "mpegvideo", "opus", "vc1", "vorbis", "vp9",
+    ),
+    "",
+)
+BSFS = {"extract_extradata": ""}
 HWACCELS: dict[str, str] = {}
 PREFIX = "/usr/local"
 
