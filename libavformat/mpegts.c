@@ -4098,8 +4098,11 @@ static int mpegts_read_packet(AVFormatContext *s, AVPacket *pkt)
                     ret == AVERROR_EOF && ts->epoch_origin &&
                     pes->st && pes->st->discard != AVDISCARD_ALL &&
                     pes->state != MPEGTS_SKIP &&
-                    !(pes->state == MPEGTS_PAYLOAD && !pes->PES_packet_length &&
-                      pes->st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO))
+                    !(pes->state == MPEGTS_PAYLOAD &&
+                      (pes->PES_packet_length
+                       ? pes->pes_header_size + pes->data_index ==
+                         pes->PES_packet_length + PES_START_SIZE
+                       : pes->st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)))
                     ts->epoch_origin = 0;
                 if (pes->state == MPEGTS_PAYLOAD && pes->data_index > 0) {
                     ret = new_pes_packet(pes, pkt);
