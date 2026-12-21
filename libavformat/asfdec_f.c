@@ -918,11 +918,15 @@ static int asf_get_packet(AVFormatContext *s, AVIOContext *pb)
     if (asf->strict_packets) {
         int64_t pos = avio_tell(pb);
         if (pos < 0 || pos < asf->data_offset ||
-            (pos - asf->data_offset) % s->packet_size ||
             pos > asf->fixed_data_end - s->packet_size)
             return AVERROR_INVALIDDATA;
-        if (!asf->strict_packet_end)
+        if (!asf->strict_packet_end) {
+            if ((pos - asf->data_offset) % s->packet_size)
+                return AVERROR_INVALIDDATA;
             asf->strict_at_head = pos == asf->data_offset;
+        } else if (pos != asf->strict_packet_end) {
+            return AVERROR_INVALIDDATA;
+        }
         asf->strict_packet_end = pos + s->packet_size;
     }
 
@@ -1522,6 +1526,7 @@ static void asf_reset_header(AVFormatContext *s)
     asf->packet_multi_size     = 0;
     asf->packet_time_delta     = 0;
     asf->packet_time_start     = 0;
+    asf->strict_packet_end     = 0;
 
     for (i = 0; i < 128; i++) {
         asf_st = &asf->streams[i];
