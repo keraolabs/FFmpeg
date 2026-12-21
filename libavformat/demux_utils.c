@@ -98,7 +98,11 @@ int avformat_queue_attached_pictures(AVFormatContext *s)
                 continue;
             }
 
-            const AVPacketRawSpan span = { .first_raw_pos = -1, .last_raw_pos = -1 };
+            const AVPacketRawSpan span = {
+                .first_raw_pos = -1,
+                .last_raw_pos = -1,
+                .source_pts = AV_NOPTS_VALUE,
+            };
             ret = ff_packet_list_put_ref_with_raw_span(&fci->raw_packet_buffer,
                                                      &s->streams[i]->attached_pic,
                                                      fci->track_raw_span ? &span : NULL);

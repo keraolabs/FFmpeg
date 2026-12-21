@@ -1278,6 +1278,8 @@ static AVPacketRawSpan get_raw_span(const FFStream *sti, const AVPacket *raw,
             .first_raw_offset     = offset,
             .last_raw_pos         = raw_pos,
             .last_raw_end_offset  = offset + parsed->size,
+            .source_pts           = parser->pos == raw_pos && parser->pts == raw_pts
+                                    ? raw_pts : AV_NOPTS_VALUE,
             .epoch = epoch,
         };
 
