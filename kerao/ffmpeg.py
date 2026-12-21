@@ -30,7 +30,7 @@ EXTERNAL_LIBRARIES = ("libdav1d", "libuavs3d", "zlib")
 EXTERNAL_DECODERS = ("libdav1d", "libuavs3d")
 DEMUXERS = (
     "aac", "aiff", "ape", "asf", "avi", "caf", "flac", "flv", "matroska",
-    "mov", "mp3", "mpegps", "mpegts", "ogg", "wav", "wv",
+    "mov", "mp3", "mpegps", "mpegts", "mpegvideo", "ogg", "wav", "wv",
 )
 PARSERS = dict.fromkeys(
     (

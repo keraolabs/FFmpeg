@@ -478,12 +478,37 @@ static av_cold int ac3_parse_init(AVCodecParserContext *s1)
 }
 
 
+int avpriv_ac3_syncframe_complete(enum AVCodecID codec_id,
+                                  const uint8_t *buf, int size)
+{
+    uint16_t frame_size;
+    uint8_t bitstream_id;
+    if (size < AC3_HEADER_SIZE || av_ac3_parse_header(buf, size, &bitstream_id, &frame_size) < 0 ||
+        size != frame_size)
+        return 0;
+    if (bitstream_id <= 10) {
+        if (codec_id == AV_CODEC_ID_EAC3)
+            return 0;
+    } else if (codec_id == AV_CODEC_ID_AC3 || (buf[2] >> 3) != 0) {
+        return 0;
+    }
+    return !av_crc(av_crc_get_table(AV_CRC_16_ANSI), 0, buf + 2, size - 2);
+}
+
+static int ac3_eof_frame_complete(const AVCodecParserContext *s,
+                                  const uint8_t *buf, int size)
+{
+    return avpriv_ac3_syncframe_complete(AV_CODEC_ID_NONE, buf, size);
+}
+
 const FFCodecParser ff_ac3_parser = {
     PARSER_CODEC_LIST(AV_CODEC_ID_AC3, AV_CODEC_ID_EAC3),
     .priv_data_size = sizeof(AACAC3ParseContext),
     .init           = ac3_parse_init,
     .parse          = ff_aac_ac3_parse,
     .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
+    .eof_frame_complete = ac3_eof_frame_complete,
 };
 
 #else
@@ -499,4 +524,10 @@ int av_ac3_parse_header(const uint8_t *buf, size_t size,
 {
     return AVERROR(ENOSYS);
 }
+int avpriv_ac3_syncframe_complete(enum AVCodecID codec_id,
+                                  const uint8_t *buf, int size)
+{
+    return 0;
+}
+
 #endif

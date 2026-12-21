@@ -325,6 +325,7 @@ typedef struct FFStream {
     /* av_read_frame() support */
     enum AVStreamParseType need_parsing;
     struct AVCodecParserContext *parser;
+    struct RawSpanHistory *raw_span_history;
 
     /**
      * The generic code uses this as a temporary packet

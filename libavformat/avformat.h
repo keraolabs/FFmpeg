@@ -2532,6 +2532,50 @@ int av_find_best_stream(AVFormatContext *ic,
 int av_read_frame(AVFormatContext *s, AVPacket *pkt);
 
 /**
+ * Observed epoch for a byte span, when valid. The boundary is the physical
+ * position of the most recent change in a continuously observed input.
+ * An initial epoch has boundary zero. The value is scoped to this input.
+ */
+typedef struct AVPacketRawEpoch {
+    int64_t boundary;
+    uint16_t program;
+    uint16_t table_pid;
+    uint16_t stream_pid;
+    uint8_t table_version;
+    uint8_t valid;
+} AVPacketRawEpoch;
+
+/**
+ * Byte span of a parsed packet in the demuxer's raw packets for its stream.
+ * Positions are the respective raw AVPacket.pos values. Offsets are relative
+ * to the corresponding raw packet data, with an exclusive end offset.
+ * The raw packets are consecutive in parser input order. Positions need not
+ * identify unique packets or contiguous file bytes. The span gives no
+ * guarantee of codec frame completeness, transport continuity or seekability.
+ * If unavailable, both positions are -1 and both offsets are zero.
+ */
+typedef struct AVPacketRawSpan {
+    int64_t first_raw_pos;
+    int first_raw_offset;
+    int64_t last_raw_pos;
+    int last_raw_end_offset;
+    /** PTS of the parser's matching raw start, or AV_NOPTS_VALUE. */
+    int64_t source_pts;
+    AVPacketRawEpoch epoch;
+} AVPacketRawSpan;
+
+/**
+ * Read the same packet as av_read_frame(), with its raw span when available.
+ * Set the packet_raw_span input option before opening the input to enable
+ * tracking, including packets buffered by avformat_find_stream_info().
+ * The packet_raw_span_formats option restricts tracking to matching demuxers.
+ * The span is unavailable on error or when the parser's source bytes cannot
+ * be established. The caller may pass NULL for span.
+ */
+int av_read_frame_with_raw_span(AVFormatContext *s, AVPacket *pkt,
+                               AVPacketRawSpan *span);
+
+/**
  * Return the next packet of one stream and leave every other stream as it is.
  *
  * The packet is the one av_read_frame() would return next for stream

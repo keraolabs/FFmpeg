@@ -229,10 +229,10 @@ flac                    mpegvideo
 
 Enabled demuxers:
 aac                     flac                    mpegts
-aiff                    flv                     ogg
-ape                     matroska                wav
-asf                     mov                     wv
-avi                     mp3
+aiff                    flv                     mpegvideo
+ape                     matroska                ogg
+asf                     mov                     wav
+avi                     mp3                     wv
 caf                     mpegps
 
 Enabled muxers:

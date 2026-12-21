@@ -35,9 +35,12 @@
 #include "libavcodec/bytestream.h"
 #include "libavcodec/defs.h"
 #include "libavcodec/get_bits.h"
+#include "libavcodec/ac3_parser_internal.h"
 #include "libavcodec/opus/opus.h"
 #include "avformat.h"
+#include "avformat_internal.h"
 #include "mpegts.h"
+#include "mpegts_seed.h"
 #include "internal.h"
 #include "avio_internal.h"
 #include "demux.h"
@@ -203,6 +206,22 @@ struct MpegTSContext {
     /** filters for various streams specified by PMT + for the PAT and PMT */
     MpegTSFilter *pids[NB_PID_MAX];
     int current_pid;
+    int epoch_tracking;
+    int epoch_origin;
+    int epoch_pat_seen;
+    unsigned epoch_pat_crc;
+    unsigned epoch_pmt_crc;
+    int64_t epoch_next_pos;
+    int64_t epoch_packet_pos;
+    AVPacketRawEpoch epoch;
+    int epoch_restart;
+    int epoch_seeded;
+    int epoch_pending;
+    int epoch_first_pid;
+    int epoch_first_cc;
+    int64_t epoch_first_pos;
+    int64_t epoch_first_pts;
+    int64_t epoch_checked_end;
 
     AVStream *epg_stream;
     AVBufferPool* pools[32];
@@ -293,6 +312,7 @@ typedef struct PESContext {
     uint8_t stream_id;
     int64_t pts, dts;
     int64_t ts_packet_pos; /**< position of first TS packet of this PES packet */
+    AVPacketRawEpoch epoch;
     uint8_t header[MAX_PES_HEADER_SIZE];
     AVBufferRef *buffer;
     SLConfigDescr sl;
@@ -533,6 +553,9 @@ static void write_section_data(MpegTSContext *ts, MpegTSFilter *tss1,
                 }else
                     crc_valid = 2;
             }
+            if (ts->epoch_origin && crc_valid != 1 &&
+                (tss1->pid == PAT_PID || (ts->epoch_pat_seen && tss1->pid == ts->epoch.table_pid)))
+                ts->epoch_origin = 0;
             if (crc_valid) {
                 tss->section_cb(tss1, cur_section_buf, tss->section_h_size);
                 if (crc_valid != 1)
@@ -1146,6 +1169,17 @@ static int new_pes_packet(PESContext *pes, AVPacket *pkt)
     pkt->pos   = pes->ts_packet_pos;
     pkt->flags = pes->flags;
 
+    if (pes->ts->epoch_origin && pes->ts->epoch_first_pid == pes->pid) {
+        if (!pes->PES_packet_length || (pkt->flags & AV_PKT_FLAG_CORRUPT) ||
+            pkt->pos != pes->ts->epoch_first_pos ||
+            ff_wrap_timestamp(pes->st, pkt->pts) != pes->ts->epoch_first_pts ||
+            ff_wrap_timestamp(pes->st, pkt->dts) != pes->ts->epoch_first_pts)
+            pes->ts->epoch_origin = 0;
+        pes->ts->epoch_first_pid = -1;
+    }
+    if (pes->ts->epoch_origin && pes->PES_packet_length &&
+        !(pkt->flags & AV_PKT_FLAG_CORRUPT))
+        ff_fc_internal(pes->stream)->raw_input_span.epoch = pes->epoch;
     pes->buffer = NULL;
     reset_pes_packet_state(pes);
 
@@ -1253,6 +1287,24 @@ static AVBufferRef *buffer_pool_get(MpegTSContext *ts, int size)
     return av_buffer_pool_get(ts->pools[index]);
 }
 
+static AVPacketRawEpoch pes_epoch(const PESContext *pes)
+{
+    MpegTSContext *ts = pes->ts;
+    const struct Program *program = ts->prg;
+
+    if (ts->epoch_origin && ts->epoch.valid && pes->st &&
+        ts->nb_prg == 1 && program->id == ts->epoch.program) {
+        for (unsigned i = 0; i < program->nb_streams; i++) {
+            if (program->streams[i].idx == pes->st->index) {
+                AVPacketRawEpoch epoch = ts->epoch;
+                epoch.stream_pid = pes->pid;
+                return epoch;
+            }
+        }
+    }
+    return (AVPacketRawEpoch){ 0 };
+}
+
 /* return non zero if a packet could be constructed */
 static int mpegts_push_data(MpegTSFilter *filter,
                             const uint8_t *buf, int buf_size, int is_start,
@@ -1277,6 +1329,11 @@ static int mpegts_push_data(MpegTSFilter *filter,
         }
         pes->state         = MPEGTS_HEADER;
         pes->ts_packet_pos = pos;
+        if (ts->epoch_tracking)
+            pes->epoch = pes_epoch(pes);
+    } else if (pes->epoch.valid && (!ts->epoch_origin || !ts->epoch.valid ||
+                                  pes->epoch.boundary != ts->epoch.boundary)) {
+        pes->epoch.valid = 0;
     }
     p = buf;
     while (buf_size > 0) {
@@ -2782,6 +2839,7 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
     const uint8_t *p, *p_end, *desc_list_end;
     int program_info_length, pcr_pid, pid, stream_type;
     int desc_list_len;
+    int track_epoch, had_epoch;
     uint32_t prog_reg_desc = 0; /* registration descriptor */
     int stream_identifier = -1;
     struct Program *prg;
@@ -2810,11 +2868,24 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
     if (!ts->scan_all_pmts && ts->skip_changes)
         return;
 
+    if (ts->epoch_restart && ts->epoch_origin && ts->epoch.valid &&
+        filter->pid == ts->epoch.table_pid &&
+        (h->id != ts->epoch.program || h->version != ts->epoch.table_version ||
+         tssf->crc != ts->epoch_pmt_crc))
+        ts->epoch_origin = 0;
+
     prg = get_program(ts, h->id);
     if (ts->skip_unknown_pmt && !prg)
         return;
     if (prg && prg->nb_pids && prg->pids[0] != ts->current_pid)
         return;
+    track_epoch = ts->epoch_origin && ts->epoch_pat_seen &&
+                  filter->pid == ts->epoch.table_pid && h->id == ts->epoch.program;
+    had_epoch = ts->epoch.valid;
+    if (track_epoch) {
+        ts->epoch_origin = 0;
+        ts->epoch.valid = 0;
+    }
     old_program.nb_streams = prg ? prg->nb_streams : 0;
     if (old_program.nb_streams)
         memcpy(old_program.streams, prg->streams,
@@ -2984,6 +3055,16 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         p = desc_list_end;
     }
 
+    if (track_epoch && prg && !h->sec_num && !h->last_sec_num && p == p_end && i > 0) {
+        int changed = had_epoch && (ts->epoch.table_version != h->version ||
+                                    ts->epoch_pmt_crc != tssf->crc);
+        if (changed || (ts->epoch_restart && !had_epoch))
+            ts->epoch.boundary = ts->epoch_packet_pos;
+        ts->epoch.table_version = h->version;
+        ts->epoch_pmt_crc = tssf->crc;
+        ts->epoch.valid = 1;
+        ts->epoch_origin = !(ts->epoch_restart && changed);
+    }
     if (!ts->pids[pcr_pid])
         mpegts_open_pcr_filter(ts, pcr_pid);
 
@@ -3075,6 +3156,24 @@ static void pat_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         }
     }
     ts->nb_prg = nb_prg;
+    if (ts->epoch_origin) {
+        if (nb_prg != 1 || h->sec_num || h->last_sec_num || p != p_end) {
+            ts->epoch_origin = 0;
+        } else {
+            if (ts->epoch_pat_seen && ts->epoch_pat_crc != tssf->crc) {
+                ts->epoch.boundary = ts->epoch_packet_pos;
+                if (ts->epoch_restart)
+                    ts->epoch_origin = 0;
+            }
+            if (!ts->epoch_pat_seen || ts->epoch.program != ts->prg[0].id ||
+                ts->epoch.table_pid != ts->prg[0].pids[0])
+                ts->epoch.valid = 0;
+            ts->epoch.program = ts->prg[0].id;
+            ts->epoch.table_pid = ts->prg[0].pids[0];
+            ts->epoch_pat_crc = tssf->crc;
+            ts->epoch_pat_seen = 1;
+        }
+    }
 
     if (sid < 0) {
         int i,j;
@@ -3232,6 +3331,26 @@ static int parse_pcr(int64_t *ppcr_high, int *ppcr_low,
                      const uint8_t *packet);
 
 /* handle one TS packet */
+static void observe_ts_epoch(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
+{
+    const int afc = (packet[3] >> 4) & 3;
+    const int len = packet[4];
+
+    pos -= ts->raw_packet_size;
+    if (pos != ts->epoch_next_pos || !afc || (packet[1] & 0x80) ||
+        (afc == 2 && len != 183) || (afc == 3 && len > 182)) {
+        ts->epoch_origin = 0;
+        return;
+    }
+    ts->epoch_packet_pos = pos;
+    ts->epoch_next_pos = pos + ts->raw_packet_size;
+    if ((afc & 2) && len && (packet[5] & 0x80)) {
+        ts->epoch.boundary = pos;
+        if (ts->epoch_restart)
+            ts->epoch_origin = 0;
+    }
+}
+
 static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
 {
     MpegTSFilter *tss;
@@ -3239,6 +3358,8 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
         has_adaptation, has_payload;
     const uint8_t *p, *p_end;
 
+    if (ts->epoch_origin)
+        observe_ts_epoch(ts, packet, pos);
     pid = AV_RB16(packet + 1) & 0x1fff;
     is_start = packet[1] & 0x40;
     tss = ts->pids[pid];
@@ -3273,6 +3394,8 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
 
     tss->last_cc = cc;
     if (!cc_ok) {
+        if (ts->epoch_origin)
+            ts->epoch_origin = 0;
         av_log(ts->stream, AV_LOG_DEBUG,
                "Continuity check failed for pid %d expected %d got %d\n",
                pid, expected_cc, cc);
@@ -3455,8 +3578,28 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
     const uint8_t *data;
     int64_t packet_num;
     int ret = 0;
+    const int64_t pos = avio_tell(s->pb);
+    const int restart = ts->epoch_pending;
 
-    if (avio_tell(s->pb) != ts->last_pos) {
+    if (ts->epoch_tracking) {
+        FormatContextInternal *const fci = ff_fc_internal(s);
+
+        if (restart) {
+            ts->epoch_pending = 0;
+            ts->epoch_origin = pos == ts->epoch_next_pos;
+            fci->raw_epoch_reset = 0;
+        } else if (fci->raw_epoch_reset || pos != ts->last_pos) {
+            ts->epoch = (AVPacketRawEpoch){ 0 };
+            ts->epoch_pat_seen = 0;
+            ts->epoch_next_pos = pos;
+            ts->epoch_origin = !ts->epoch_restart && pos == 0 &&
+                               !ts->skip_changes && !ts->merge_pmt_versions &&
+                               (ts->raw_packet_size == TS_PACKET_SIZE ||
+                                ts->raw_packet_size == TS_DVHS_PACKET_SIZE);
+            fci->raw_epoch_reset = 0;
+        }
+    }
+    if (restart || pos != ts->last_pos) {
         int i;
         av_log(ts->stream, AV_LOG_TRACE, "Skipping after seek\n");
         /* seek detected, flush pes buffer */
@@ -3468,7 +3611,13 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
                     pes->data_index = 0;
                     pes->state = MPEGTS_SKIP; /* skip until pes header */
                 } else if (ts->pids[i]->type == MPEGTS_SECTION) {
-                    ts->pids[i]->u.section_filter.last_ver = -1;
+                    MpegTSSectionFilter *section = &ts->pids[i]->u.section_filter;
+                    section->last_ver = -1;
+                    if (restart) {
+                        section->section_index = 0;
+                        section->section_h_size = -1;
+                        section->end_of_section_reached = 1;
+                    }
                 }
                 ts->pids[i]->last_cc = -1;
                 ts->pids[i]->last_pcr = -1;
@@ -3489,9 +3638,23 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
         if (ts->stop_parse > 0)
             break;
 
-        ret = read_packet(s, packet, ts->raw_packet_size, &data);
-        if (ret != 0)
+        if (ts->epoch_seeded && ts->epoch_origin && ts->epoch_checked_end > 0 &&
+            avio_tell(s->pb) == ts->epoch_checked_end) {
+            ret = AVERROR_EOF;
             break;
+        }
+        ret = read_packet(s, packet, ts->raw_packet_size, &data);
+        if (ret != 0) {
+            if (ts->epoch_restart && (ret == AVERROR_EOF ||
+                                     avio_tell(s->pb) != ts->epoch_next_pos))
+                ts->epoch_origin = 0;
+            break;
+        }
+        if (restart && packet_num == 1 && ts->epoch_first_pid >= 0 &&
+            ((AV_RB16(data + 1) & 0x1fff) != ts->epoch_first_pid ||
+             !(data[1] & 0x40) || !(data[3] & 0x10) ||
+             (data[3] & 0xf) != ts->epoch_first_cc))
+            ts->epoch_origin = 0;
         ret = handle_packet(ts, data, avio_tell(s->pb));
         finished_reading_packet(s, ts->raw_packet_size);
         if (ret != 0)
@@ -3499,6 +3662,187 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
     }
     ts->last_pos = avio_tell(s->pb);
     return ret;
+}
+
+static MpegTSContext *restart_context(const AVFormatContext *s)
+{
+    if (!s || s->iformat != &ff_mpegts_demuxer.p)
+        return NULL;
+    MpegTSContext *ts = s->priv_data;
+    if (ts->epoch_tracking && !ts->skip_changes && !ts->merge_pmt_versions &&
+        (ts->raw_packet_size == TS_PACKET_SIZE || ts->raw_packet_size == TS_DVHS_PACKET_SIZE))
+        return ts;
+    return NULL;
+}
+
+static int restart_program_matches(const MpegTSContext *ts, const FFTSRestartSeed *seed)
+{
+    return ts && ts->epoch_origin && ts->epoch.valid && ts->nb_prg == 1 &&
+           ts->raw_packet_size == seed->stride && ts->epoch.program == seed->epoch.program &&
+           ts->epoch.table_pid == seed->epoch.table_pid &&
+           ts->epoch.table_version == seed->epoch.table_version &&
+           ts->epoch_pat_crc == seed->pat_crc && ts->epoch_pmt_crc == seed->pmt_crc;
+}
+
+static int restart_dolby(enum AVCodecID codec_id)
+{
+    return codec_id == AV_CODEC_ID_AC3 || codec_id == AV_CODEC_ID_EAC3;
+}
+
+static AVStream *restart_audio(const MpegTSContext *ts, int pid)
+{
+    if (pid < 0 || pid >= NB_PID_MAX || !ts->pids[pid] || ts->pids[pid]->type != MPEGTS_PES)
+        return NULL;
+    const PESContext *pes = ts->pids[pid]->u.pes_filter.opaque;
+    AVStream *st = pes->st;
+    if (!st || st->id != pid || (st->codecpar->codec_id != AV_CODEC_ID_AAC &&
+                               !restart_dolby(st->codecpar->codec_id)) ||
+        !pes_epoch(pes).valid || st->pts_wrap_bits != 33)
+        return NULL;
+    return st;
+}
+
+int avpriv_mpegts_check_dolby_restart_packet(const AVFormatContext *s, const AVPacket *packet,
+                                          const AVPacketRawSpan *span)
+{
+    const MpegTSContext *ts = restart_context(s);
+    if (!ts || !avpriv_mpegts_epoch_live(s) || !span->epoch.valid ||
+        span->epoch.boundary != ts->epoch.boundary || span->epoch.program != ts->epoch.program ||
+        span->epoch.table_pid != ts->epoch.table_pid || span->epoch.table_version != ts->epoch.table_version ||
+        span->first_raw_pos != packet->pos || span->first_raw_pos != span->last_raw_pos ||
+        span->first_raw_offset || span->last_raw_end_offset != packet->size ||
+        packet->pts == AV_NOPTS_VALUE || packet->pts != packet->dts || packet->duration <= 0 ||
+        (packet->flags & AV_PKT_FLAG_CORRUPT))
+        return AVERROR_INVALIDDATA;
+    const AVStream *st = restart_audio(ts, span->epoch.stream_pid);
+    if (!st || st->index != packet->stream_index || !restart_dolby(st->codecpar->codec_id))
+        return AVERROR_INVALIDDATA;
+    return avpriv_ac3_syncframe_complete(st->codecpar->codec_id, packet->data, packet->size)
+           ? 0 : AVERROR_INVALIDDATA;
+}
+
+int avpriv_mpegts_capture_seed(const AVFormatContext *s, const AVPacket *anchor,
+                              const AVPacketRawSpan *span, int continuity_counter,
+                              FFTSRestartSeed *seed)
+{
+    MpegTSContext *ts = restart_context(s);
+    if (!ts || ts->epoch_seeded || !avpriv_mpegts_epoch_live(s) ||
+        !span->epoch.valid || span->epoch.boundary != ts->epoch.boundary ||
+        span->epoch.program != ts->epoch.program || span->epoch.table_pid != ts->epoch.table_pid ||
+        span->epoch.table_version != ts->epoch.table_version || span->first_raw_pos <= 0 ||
+        span->first_raw_pos % ts->raw_packet_size || span->first_raw_offset ||
+        anchor->pos != span->first_raw_pos || anchor->pts == AV_NOPTS_VALUE ||
+        anchor->dts != anchor->pts || anchor->duration <= 0 ||
+        (anchor->flags & AV_PKT_FLAG_CORRUPT) || continuity_counter < 0 || continuity_counter > 15)
+        return AVERROR_INVALIDDATA;
+    const AVStream *st = restart_audio(ts, span->epoch.stream_pid);
+    if (!st || st->index != anchor->stream_index || !st->codecpar->sample_rate ||
+        cffstream(st)->pts_wrap_reference == AV_NOPTS_VALUE)
+        return AVERROR_INVALIDDATA;
+    if (restart_dolby(st->codecpar->codec_id)) {
+        if (avpriv_mpegts_check_dolby_restart_packet(s, anchor, span) < 0)
+            return AVERROR_INVALIDDATA;
+    } else if (anchor->size < 7 || anchor->data[0] != 0xff || (anchor->data[1] & 0xf6) != 0xf0 ||
+               (((anchor->data[3] & 3) << 11) | (anchor->data[4] << 3) | (anchor->data[5] >> 5)) != anchor->size) {
+        return AVERROR_INVALIDDATA;
+    }
+    *seed = (FFTSRestartSeed) {
+        .primary = s,
+        .stream_index = st->index,
+        .stride = ts->raw_packet_size,
+        .epoch = span->epoch,
+        .pat_crc = ts->epoch_pat_crc,
+        .pmt_crc = ts->epoch_pmt_crc,
+        .position = span->first_raw_pos,
+        .pts = anchor->pts,
+        .wrap_reference = cffstream(st)->pts_wrap_reference,
+        .wrap_behavior = cffstream(st)->pts_wrap_behavior,
+        .continuity_counter = continuity_counter,
+    };
+    return 0;
+}
+
+static int restart_audio_matches(const AVStream *from, const AVStream *to)
+{
+    const AVCodecParameters *a = from->codecpar, *b = to->codecpar;
+    return from->pts_wrap_bits == to->pts_wrap_bits && !av_cmp_q(from->time_base, to->time_base) &&
+           a->codec_id == b->codec_id && a->codec_type == b->codec_type && a->format == b->format &&
+           a->sample_rate == b->sample_rate && a->frame_size == b->frame_size &&
+           a->profile == b->profile && a->level == b->level &&
+           !av_channel_layout_compare(&a->ch_layout, &b->ch_layout) &&
+           a->extradata_size == b->extradata_size &&
+           (!a->extradata_size || !memcmp(a->extradata, b->extradata, a->extradata_size));
+}
+
+int avpriv_mpegts_apply_seed(AVFormatContext *s, const FFTSRestartSeed *seed)
+{
+    MpegTSContext *ts = restart_context(s);
+    const MpegTSContext *primary = restart_context(seed->primary);
+    if (!seed->epoch.valid || !avpriv_mpegts_epoch_live(seed->primary) ||
+        !restart_program_matches(primary, seed) ||
+        !restart_program_matches(ts, seed) || seed->primary == s || ts->epoch_restart ||
+        primary->epoch.boundary != seed->epoch.boundary || seed->position <= 0 ||
+        seed->position % seed->stride || seed->continuity_counter < 0 || seed->continuity_counter > 15)
+        return AVERROR_INVALIDDATA;
+    const AVStream *from = restart_audio(primary, seed->epoch.stream_pid);
+    AVStream *to = restart_audio(ts, seed->epoch.stream_pid);
+    if (!from || !to || from->index != seed->stream_index || !restart_audio_matches(from, to) ||
+        cffstream(from)->pts_wrap_reference != seed->wrap_reference ||
+        cffstream(from)->pts_wrap_behavior != seed->wrap_behavior)
+        return AVERROR_INVALIDDATA;
+    AVProgram *program = av_find_program_from_stream(s, NULL, to->index);
+    if (!program || program->program_num != seed->epoch.program ||
+        av_find_program_from_stream(s, program, to->index))
+        return AVERROR_INVALIDDATA;
+    int64_t end = avio_size(s->pb);
+    if (end <= seed->position || end % seed->stride)
+        return AVERROR_INVALIDDATA;
+    int ret = av_seek_frame(s, -1, seed->position, AVSEEK_FLAG_BYTE);
+    if (ret < 0)
+        return ret;
+    if (avio_tell(s->pb) != seed->position)
+        return AVERROR_INVALIDDATA;
+    program->pts_wrap_reference = seed->wrap_reference;
+    program->pts_wrap_behavior = seed->wrap_behavior;
+    for (unsigned i = 0; i < program->nb_stream_indexes; i++) {
+        FFStream *sti = ffstream(s->streams[program->stream_index[i]]);
+        sti->pts_wrap_reference = seed->wrap_reference;
+        sti->pts_wrap_behavior = seed->wrap_behavior;
+    }
+    ts->epoch = seed->epoch;
+    ts->epoch_next_pos = ts->epoch_first_pos = seed->position;
+    ts->epoch_first_pid = seed->epoch.stream_pid;
+    ts->epoch_first_pts = seed->pts;
+    ts->epoch_first_cc = seed->continuity_counter;
+    ts->epoch_checked_end = end;
+    ts->epoch_seeded = ts->epoch_restart = ts->epoch_pending = 1;
+    return 0;
+}
+
+int avpriv_mpegts_begin_local_epoch(AVFormatContext *s, int64_t position)
+{
+    MpegTSContext *ts = restart_context(s);
+    if (!ts || ts->epoch_restart || position < 0 || position % ts->raw_packet_size)
+        return AVERROR_INVALIDDATA;
+    int ret = av_seek_frame(s, -1, position, AVSEEK_FLAG_BYTE);
+    if (ret < 0)
+        return ret;
+    if (avio_tell(s->pb) != position)
+        return AVERROR_INVALIDDATA;
+    ts->epoch = (AVPacketRawEpoch){ .boundary = position };
+    ts->epoch_pat_seen = 0;
+    ts->epoch_first_pid = -1;
+    ts->epoch_next_pos = position;
+    ts->epoch_restart = ts->epoch_pending = 1;
+    return 0;
+}
+
+int avpriv_mpegts_epoch_live(const AVFormatContext *s)
+{
+    const MpegTSContext *ts = restart_context(s);
+    const FormatContextInternal *fci = (const FormatContextInternal *)s;
+    return ts && ts->epoch_origin && ts->epoch.valid && ts->epoch_first_pid < 0 &&
+           !fci->raw_epoch_reset && ts->last_pos == avio_tell(s->pb);
 }
 
 static int mpegts_probe(const AVProbeData *p)
@@ -3603,6 +3947,10 @@ static int mpegts_read_header(AVFormatContext *s)
 
         /* first do a scan to get all the services */
         seek_back(s, pb, pos);
+        ts->epoch_tracking = ff_fc_internal(s)->track_raw_span;
+        ts->epoch_first_pid = -1;
+        if (ts->epoch_tracking)
+            ff_fc_internal(s)->raw_epoch_reset = 1;
 
         mpegts_open_section_filter(ts, SDT_PID, sdt_cb, ts, 1);
         mpegts_open_section_filter(ts, PAT_PID, pat_cb, ts, 1);

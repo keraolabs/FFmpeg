@@ -58,4 +58,5 @@ const FFCodecParser ff_aac_parser = {
     .init           = aac_parse_init,
     .parse          = ff_aac_ac3_parse,
     .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
 };

@@ -56,6 +56,7 @@ void ff_free_stream(AVStream **pst)
         av_packet_unref(&st->attached_pic);
 
     av_parser_close(sti->parser);
+    av_freep(&sti->raw_span_history);
     avcodec_free_context(&sti->avctx);
     av_bsf_free(&sti->bsfc);
     av_freep(&sti->index_entries);

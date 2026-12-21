@@ -143,4 +143,5 @@ const FFCodecParser ff_mpegaudio_parser = {
     .priv_data_size = sizeof(MpegAudioParseContext),
     .parse          = mpegaudio_parse,
     .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
 };

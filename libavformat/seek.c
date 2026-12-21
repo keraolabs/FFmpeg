@@ -713,6 +713,8 @@ int avformat_seek_file(AVFormatContext *s, int stream_index, int64_t min_ts,
 void ff_read_frame_flush(AVFormatContext *s)
 {
     ff_flush_packet_queue(s);
+    if (ff_fc_internal(s)->track_raw_span)
+        ff_fc_internal(s)->raw_epoch_reset = 1;
 
     /* Reset read state for each stream. */
     for (unsigned i = 0; i < s->nb_streams; i++) {

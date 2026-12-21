@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #include "ac3defs.h"
+#include "codec_id.h"
 #include "get_bits.h"
 
 /**
@@ -106,5 +107,9 @@ int avpriv_ac3_parse_header(AC3HeaderInfo **hdr, const uint8_t *buf,
                             size_t size);
 
 int ff_ac3_find_syncword(const uint8_t *buf, int buf_size);
+
+/** Check one complete AC-3 or independent E-AC-3 syncframe and its CRC. */
+int avpriv_ac3_syncframe_complete(enum AVCodecID codec_id,
+                                  const uint8_t *buf, int size);
 
 #endif /* AVCODEC_AC3_PARSER_INTERNAL_H */

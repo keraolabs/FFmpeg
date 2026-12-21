@@ -33,12 +33,21 @@ typedef struct FFCodecParser {
                  const uint8_t **poutbuf, int *poutbuf_size,
                  const uint8_t *buf, int buf_size);
     void (*close)(AVCodecParserContext *s);
+    /** Buffered output is a byte-for-byte copy of the input frame interval. */
+    unsigned exact_frame_offsets : 1;
+    /** Buffered output is one complete frame on parser drain. */
+    int (*eof_frame_complete)(const AVCodecParserContext *s,
+                              const uint8_t *buf, int size);
 } FFCodecParser;
 
 static inline const FFCodecParser *ffcodecparser(const AVCodecParser *parser)
 {
     return (const FFCodecParser*)parser;
 }
+
+int avpriv_parser_has_exact_frame_offsets(const AVCodecParserContext *s);
+int avpriv_parser_eof_frame_complete(const AVCodecParserContext *s,
+                                     const uint8_t *buf, int size);
 
 #define EIGTH_ARG(a,b,c,d,e,f,g,h,...) h
 #define NO_FAIL

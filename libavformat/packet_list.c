@@ -25,6 +25,7 @@
 
 #include "libavcodec/packet.h"
 
+#include "avformat.h"
 #include "packet_internal.h"
 
 static void get_packet_defaults(AVPacket *pkt)
@@ -37,12 +38,18 @@ static void get_packet_defaults(AVPacket *pkt)
     pkt->time_base       = av_make_q(0, 1);
 }
 
-int ff_packet_list_put(PacketList *packet_buffer,
-                       AVPacket      *pkt,
-                       int (*copy)(AVPacket *dst, const AVPacket *src),
-                       int flags)
+typedef struct PacketListEntryWithRawSpan {
+    PacketListEntry entry;
+    AVPacketRawSpan span;
+} PacketListEntryWithRawSpan;
+
+static av_always_inline int packet_list_put(PacketList *packet_buffer,
+                                            AVPacket *pkt,
+                                            int (*copy)(AVPacket *dst, const AVPacket *src),
+                                            int flags, const AVPacketRawSpan *span)
 {
-    PacketListEntry *pktl = av_malloc(sizeof(*pktl));
+    PacketListEntry *pktl = av_malloc(span ? sizeof(PacketListEntryWithRawSpan) :
+                                             sizeof(PacketListEntry));
     unsigned int update_end_point = 1;
     int ret;
 
@@ -65,6 +72,9 @@ int ff_packet_list_put(PacketList *packet_buffer,
         av_packet_move_ref(&pktl->pkt, pkt);
     }
 
+    if (span)
+        ((PacketListEntryWithRawSpan *)pktl)->span = *span;
+
     pktl->next = NULL;
 
     if (packet_buffer->head) {
@@ -86,18 +96,50 @@ int ff_packet_list_put(PacketList *packet_buffer,
     return 0;
 }
 
-int ff_packet_list_get(PacketList *pkt_buffer,
-                       AVPacket      *pkt)
+int ff_packet_list_put(PacketList *packet_buffer, AVPacket *pkt,
+                       int (*copy)(AVPacket *dst, const AVPacket *src),
+                       int flags)
+{
+    return packet_list_put(packet_buffer, pkt, copy, flags, NULL);
+}
+
+int ff_packet_list_put_with_raw_span(PacketList *packet_buffer, AVPacket *pkt,
+                                    const AVPacketRawSpan *span)
+{
+    return packet_list_put(packet_buffer, pkt, NULL, 0, span);
+}
+
+int ff_packet_list_put_ref_with_raw_span(PacketList *packet_buffer, AVPacket *pkt,
+                                        const AVPacketRawSpan *span)
+{
+    return packet_list_put(packet_buffer, pkt, av_packet_ref, 0, span);
+}
+
+static av_always_inline int packet_list_get(PacketList *pkt_buffer, AVPacket *pkt,
+                                            AVPacketRawSpan *span)
 {
     PacketListEntry *pktl = pkt_buffer->head;
     if (!pktl)
         return AVERROR(EAGAIN);
+    if (span)
+        *span = ((PacketListEntryWithRawSpan *)pktl)->span;
     *pkt        = pktl->pkt;
     pkt_buffer->head = pktl->next;
     if (!pkt_buffer->head)
         pkt_buffer->tail = NULL;
     av_freep(&pktl);
     return 0;
+}
+
+int ff_packet_list_get(PacketList *pkt_buffer, AVPacket *pkt)
+{
+    return packet_list_get(pkt_buffer, pkt, NULL);
+}
+
+int ff_packet_list_get_with_raw_span(PacketList *pkt_buffer, AVPacket *pkt,
+                                    AVPacketRawSpan *span)
+{
+    return packet_list_get(pkt_buffer, pkt, span);
 }
 
 void ff_packet_list_free(PacketList *pkt_buf)

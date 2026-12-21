@@ -86,6 +86,18 @@ err_out:
     return NULL;
 }
 
+int avpriv_parser_has_exact_frame_offsets(const AVCodecParserContext *s)
+{
+    return ffcodecparser(s->parser)->exact_frame_offsets;
+}
+
+int avpriv_parser_eof_frame_complete(const AVCodecParserContext *s,
+                                     const uint8_t *buf, int size)
+{
+    const FFCodecParser *const parser = ffcodecparser(s->parser);
+    return parser->eof_frame_complete && parser->eof_frame_complete(s, buf, size);
+}
+
 void ff_fetch_timestamp(AVCodecParserContext *s, int off, int remove, int fuzzy)
 {
     int i;

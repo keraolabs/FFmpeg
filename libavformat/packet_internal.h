@@ -21,6 +21,8 @@
 
 #include "libavcodec/packet.h"
 
+struct AVPacketRawSpan;
+
 typedef struct PacketListEntry {
     struct PacketListEntry *next;
     AVPacket pkt;
@@ -60,6 +62,14 @@ int ff_packet_list_put(PacketList *list, AVPacket *pkt,
  *         the list was empty.
  */
 int ff_packet_list_get(PacketList *list, AVPacket *pkt);
+
+/** Every entry read with a span must have been queued with a span. */
+int ff_packet_list_put_with_raw_span(PacketList *list, AVPacket *pkt,
+                                    const struct AVPacketRawSpan *span);
+int ff_packet_list_put_ref_with_raw_span(PacketList *list, AVPacket *pkt,
+                                        const struct AVPacketRawSpan *span);
+int ff_packet_list_get_with_raw_span(PacketList *list, AVPacket *pkt,
+                                    struct AVPacketRawSpan *span);
 
 /**
  * Wipe the list and unref all the packets in it.

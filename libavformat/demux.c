@@ -39,6 +39,7 @@
 #include "libavcodec/bsf.h"
 #include "libavcodec/codec_desc.h"
 #include "libavcodec/internal.h"
+#include "libavcodec/parser_internal.h"
 #include "packet_internal.h"
 #include "libavcodec/raw.h"
 
@@ -266,6 +267,9 @@ int avformat_open_input(AVFormatContext **ps, const char *filename,
     if ((ret = init_input(s, filename, &tmp)) < 0)
         goto fail;
     s->probe_score = ret;
+    fci->track_raw_span = fci->packet_raw_span &&
+        (!fci->packet_raw_span_formats ||
+         av_match_list(s->iformat->name, fci->packet_raw_span_formats, ',') > 0);
 
     if (!s->protocol_whitelist && s->pb && s->pb->protocol_whitelist) {
         s->protocol_whitelist = av_strdup(s->pb->protocol_whitelist);
@@ -589,6 +593,12 @@ static void update_timestamps(AVFormatContext *s, AVStream *st, AVPacket *pkt)
         pkt->dts = pkt->pts = av_rescale_q(av_gettime(), AV_TIME_BASE_Q, st->time_base);
 }
 
+static const AVPacketRawSpan unknown_raw_span = {
+    .first_raw_pos = -1,
+    .last_raw_pos  = -1,
+    .source_pts    = AV_NOPTS_VALUE,
+};
+
 /**
  * Handle a new packet and either return it directly if possible and
  * allow_passthrough is true or queue the packet (or drop the packet
@@ -597,7 +607,8 @@ static void update_timestamps(AVFormatContext *s, AVStream *st, AVPacket *pkt)
  * @return < 0 on error, 0 if the packet was passed through,
  *         1 if it was queued or dropped
  */
-static int handle_new_packet(AVFormatContext *s, AVPacket *pkt, int allow_passthrough)
+static int handle_new_packet(AVFormatContext *s, AVPacket *pkt,
+                             int allow_passthrough, const AVPacketRawSpan *span)
 {
     FormatContextInternal *const fci = ff_fc_internal(s);
     AVStream *st;
@@ -626,7 +637,7 @@ static int handle_new_packet(AVFormatContext *s, AVPacket *pkt, int allow_passth
     if (sti->request_probe <= 0 && allow_passthrough && !fci->raw_packet_buffer.head)
         return 0;
 
-    err = ff_packet_list_put(&fci->raw_packet_buffer, pkt, NULL, 0);
+    err = ff_packet_list_put_with_raw_span(&fci->raw_packet_buffer, pkt, span);
     if (err < 0) {
         av_packet_unref(pkt);
         return err;
@@ -644,7 +655,8 @@ static int handle_new_packet(AVFormatContext *s, AVPacket *pkt, int allow_passth
 
 int ff_buffer_packet(AVFormatContext *s, AVPacket *pkt)
 {
-    int err = handle_new_packet(s, pkt, 0);
+    int err = handle_new_packet(s, pkt, 0,
+                                ff_fc_internal(s)->track_raw_span ? &unknown_raw_span : NULL);
 
     return err < 0 ? err : 0;
 }
@@ -673,12 +685,15 @@ FF_ENABLE_DEPRECATION_WARNINGS
                 if ((err = probe_codec(s, st, NULL)) < 0)
                     return err;
             if (ffstream(st)->request_probe <= 0) {
-                ff_packet_list_get(&fci->raw_packet_buffer, pkt);
+                ff_packet_list_get_with_raw_span(&fci->raw_packet_buffer, pkt,
+                                                 fci->track_raw_span ? &fci->raw_input_span : NULL);
                 fci->raw_packet_buffer_size -= pkt->size;
                 return 0;
             }
         }
 
+        if (fci->track_raw_span)
+            fci->raw_input_span = unknown_raw_span;
         err = ffifmt(s->iformat)->read_packet(s, pkt);
         if (err < 0) {
             av_packet_unref(pkt);
@@ -707,7 +722,8 @@ FF_ENABLE_DEPRECATION_WARNINGS
             return err;
         }
 
-        err = handle_new_packet(s, pkt, 1);
+        err = handle_new_packet(s, pkt, 1,
+                                fci->track_raw_span ? &fci->raw_input_span : NULL);
         if (err <= 0) /* Error or passthrough */
             return err;
     }
@@ -1193,14 +1209,130 @@ static void compute_pkt_fields(AVFormatContext *s, AVStream *st,
         pkt->flags |= AV_PKT_FLAG_KEY;
 }
 
+typedef struct RawSpanInput {
+    int64_t begin;
+    int64_t end;
+    int64_t pos;
+    int64_t pts;
+    AVPacketRawEpoch epoch;
+} RawSpanInput;
+
+typedef struct RawSpanHistory {
+    RawSpanInput input[8];
+    unsigned next;
+    unsigned count;
+    int exact_frame_offsets;
+} RawSpanHistory;
+
+static void record_raw_span_input(FFStream *sti, const AVPacket *pkt, int64_t raw_pos,
+                                  AVPacketRawEpoch epoch)
+{
+    const AVCodecParserContext *const parser = sti->parser;
+    const int new_parser = !(parser->flags & PARSER_FLAG_FETCHED_OFFSET);
+    const int64_t begin = new_parser ? pkt->pos : parser->cur_offset;
+    RawSpanHistory *history = sti->raw_span_history;
+
+    if (new_parser) {
+        const int exact_frame_offsets = avpriv_parser_has_exact_frame_offsets(parser);
+        if (!history && exact_frame_offsets)
+            history = sti->raw_span_history = av_malloc(sizeof(*history));
+        if (history) {
+            history->next = history->count = 0;
+            history->exact_frame_offsets = exact_frame_offsets;
+        }
+    }
+    if (!history || !history->exact_frame_offsets)
+        return;
+
+    if (begin > INT64_MAX - pkt->size) {
+        history->next = history->count = 0;
+        return;
+    }
+    history->input[history->next] = (RawSpanInput) {
+        .begin = begin,
+        .end   = begin + pkt->size,
+        .pos   = raw_pos,
+        .pts   = pkt->pts,
+        .epoch = epoch,
+    };
+    history->next = (history->next + 1) % FF_ARRAY_ELEMS(history->input);
+    if (history->count < FF_ARRAY_ELEMS(history->input))
+        history->count++;
+}
+
+static AVPacketRawSpan get_raw_span(const FFStream *sti, const AVPacket *raw,
+                                   int64_t raw_pos, int64_t raw_pts, AVPacketRawEpoch epoch,
+                                   const AVPacket *parsed, int eof)
+{
+    const AVCodecParserContext *const parser = sti->parser;
+    const RawSpanHistory *const history = sti->raw_span_history;
+    const uintptr_t offset = (uintptr_t)parsed->data - (uintptr_t)raw->data;
+    const int64_t frame_begin = parser->frame_offset;
+    int64_t end = parser->next_frame_offset;
+    AVPacketRawSpan span = unknown_raw_span;
+
+    if (raw_pos >= 0 && parsed->size <= raw->size &&
+        offset <= raw->size - parsed->size)
+        return (AVPacketRawSpan) {
+            .first_raw_pos        = raw_pos,
+            .first_raw_offset     = offset,
+            .last_raw_pos         = raw_pos,
+            .last_raw_end_offset  = offset + parsed->size,
+            .epoch = epoch,
+        };
+
+    if (!history || !history->count)
+        return span;
+    if (eof) {
+        if (frame_begin > INT64_MAX - parsed->size)
+            return span;
+        end = frame_begin + parsed->size;
+        if (end != parser->cur_offset)
+            return span;
+    }
+    if (end <= frame_begin || (uint64_t)end - frame_begin != parsed->size)
+        return span;
+
+    for (unsigned i = 0; i < history->count; i++) {
+        unsigned index = (history->next + FF_ARRAY_ELEMS(history->input) - 1 - i) %
+                         FF_ARRAY_ELEMS(history->input);
+        const RawSpanInput *input = &history->input[index];
+
+        if (input->begin >= end)
+            continue;
+        if (input->end < end || (eof && input->end != end) || input->pos < 0)
+            break;
+        if (span.last_raw_pos < 0) {
+            span.last_raw_pos        = input->pos;
+            span.last_raw_end_offset = end - input->begin;
+            span.epoch = input->epoch;
+        } else if (!input->epoch.valid || input->epoch.boundary != span.epoch.boundary ||
+                   input->epoch.stream_pid != span.epoch.stream_pid) {
+            span.epoch.valid = 0;
+        }
+        if (input->begin <= frame_begin) {
+            if (eof && !avpriv_parser_eof_frame_complete(parser, parsed->data, parsed->size))
+                break;
+            span.first_raw_pos    = input->pos;
+            span.first_raw_offset = frame_begin - input->begin;
+            if (parser->pos == input->pos && parser->pts == input->pts)
+                span.source_pts = input->pts;
+            return span;
+        }
+        end = input->begin;
+    }
+    return unknown_raw_span;
+}
+
 /**
  * Parse a packet, add all split parts to parse_queue.
  *
  * @param pkt   Packet to parse; must not be NULL.
- * @param flush Indicates whether to flush. If set, pkt must be blank.
+ * @param status Zero for input or a negative read status to flush. For a
+ *               negative status, pkt must be blank.
  */
 static int parse_packet(AVFormatContext *s, AVPacket *pkt,
-                        int stream_index, int flush)
+                        int stream_index, int status)
 {
     FormatContextInternal *const fci = ff_fc_internal(s);
     AVStream *st = s->streams[stream_index];
@@ -1211,7 +1343,20 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
     uint8_t *extradata = sti->avctx->extradata;
     int extradata_size = sti->avctx->extradata_size;
     int size = pkt->size;
+    const int flush = status < 0;
+    const int eof = status == AVERROR_EOF &&
+                    (!s->pb || s->pb->error == AVERROR_EOF || s->pb->error >= 0);
     int ret = 0, got_output = flush, pkt_side_data_consumed = 0;
+    const int track = fci->track_raw_span;
+    int64_t raw_pos = -1;
+    const int64_t raw_pts = pkt->pts;
+
+    if (track && !flush) {
+        if (!(pkt->flags & AV_PKT_FLAG_CORRUPT))
+            raw_pos = pkt->pos;
+        if (size > 0)
+            record_raw_span_input(sti, pkt, raw_pos, fci->raw_input_span.epoch);
+    }
 
     if (!size && !flush && sti->parser->flags & PARSER_FLAG_COMPLETE_FRAMES) {
         // preserve 0-size sync packets
@@ -1219,8 +1364,8 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
 
         // Theora has valid 0-sized packets that need to be output
         if (st->codecpar->codec_id == AV_CODEC_ID_THEORA) {
-            ret = ff_packet_list_put(&fci->parse_queue,
-                                         pkt, NULL, 0);
+            ret = ff_packet_list_put_with_raw_span(&fci->parse_queue, pkt,
+                                                   track ? &unknown_raw_span : NULL);
             if (ret < 0)
                 goto fail;
         }
@@ -1239,6 +1384,7 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
     while (size > 0 || (flush && got_output)) {
         int64_t next_pts = pkt->pts;
         int64_t next_dts = pkt->dts;
+        AVPacketRawSpan span;
         int len;
 
         len = av_parser_parse2(sti->parser, sti->avctx,
@@ -1274,6 +1420,10 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
 
         if (!out_pkt->size)
             continue;
+
+        if (track)
+            span = flush && !eof ? unknown_raw_span :
+                   get_raw_span(sti, pkt, raw_pos, raw_pts, fci->raw_input_span.epoch, out_pkt, eof);
 
         if (pkt->buf && out_pkt->data == pkt->data) {
             /* reference pkt->buf only when out_pkt->data is guaranteed to point
@@ -1327,8 +1477,7 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
 
         compute_pkt_fields(s, st, sti->parser, out_pkt, next_dts, next_pts);
 
-        ret = ff_packet_list_put(&fci->parse_queue,
-                                     out_pkt, NULL, 0);
+        ret = ff_packet_list_put_with_raw_span(&fci->parse_queue, out_pkt, track ? &span : NULL);
         if (ret < 0)
             goto fail;
     }
@@ -1601,11 +1750,13 @@ static av_always_inline int finish_frame(AVFormatContext *s, AVPacket *pkt, int 
     return ret;
 }
 
-static int read_frame_internal(AVFormatContext *s, AVPacket *pkt)
+static int read_frame_internal(AVFormatContext *s, AVPacket *pkt, AVPacketRawSpan *span)
 {
     FormatContextInternal *const fci = ff_fc_internal(s);
     int ret, got_packet = 0;
 
+    if (span)
+        *span = unknown_raw_span;
     while (!got_packet && !fci->parse_queue.head) {
         /* read next packet */
         ret = ff_read_packet(s, pkt);
@@ -1617,7 +1768,7 @@ static int read_frame_internal(AVFormatContext *s, AVPacket *pkt)
                 AVStream *const st  = s->streams[i];
                 FFStream *const sti = ffstream(st);
                 if (sti->parser && sti->need_parsing)
-                    parse_packet(s, pkt, st->index, 1);
+                    parse_packet(s, pkt, st->index, ret);
             }
             /* all remaining packets are now in parse_queue =>
              * really terminate parsing */
@@ -1630,7 +1781,7 @@ static int read_frame_internal(AVFormatContext *s, AVPacket *pkt)
     }
 
     if (!got_packet && fci->parse_queue.head)
-        ret = ff_packet_list_get(&fci->parse_queue, pkt);
+        ret = ff_packet_list_get_with_raw_span(&fci->parse_queue, pkt, span);
 
     return finish_frame(s, pkt, ret);
 }
@@ -1653,9 +1804,13 @@ static void return_packet(AVFormatContext *s, AVPacket *pkt)
         pkt->pts -= RELATIVE_TS_BASE;
 }
 
-int av_read_frame(AVFormatContext *s, AVPacket *pkt)
+static int read_frame(AVFormatContext *s, AVPacket *pkt, AVPacketRawSpan *span)
 {
+    const int track = ff_fc_internal(s)->track_raw_span;
     FFFormatContext *const si = ffformatcontext(s);
+    AVPacketRawSpan buffered_span;
+    AVPacketRawSpan *const result = track ? span : NULL;
+    AVPacketRawSpan *const pending = track ? &buffered_span : NULL;
     const int genpts = s->flags & AVFMT_FLAG_GENPTS;
     int eof = 0;
     int ret;
@@ -1663,8 +1818,8 @@ int av_read_frame(AVFormatContext *s, AVPacket *pkt)
 
     if (!genpts) {
         ret = si->packet_buffer.head
-              ? ff_packet_list_get(&si->packet_buffer, pkt)
-              : read_frame_internal(s, pkt);
+              ? ff_packet_list_get_with_raw_span(&si->packet_buffer, pkt, result)
+              : read_frame_internal(s, pkt, result);
         if (ret < 0)
             return ret;
         goto return_packet;
@@ -1711,12 +1866,12 @@ int av_read_frame(AVFormatContext *s, AVPacket *pkt)
             st = s->streams[next_pkt->stream_index];
             if (!(next_pkt->pts == AV_NOPTS_VALUE && st->discard < AVDISCARD_ALL &&
                   next_pkt->dts != AV_NOPTS_VALUE && !eof)) {
-                ret = ff_packet_list_get(&si->packet_buffer, pkt);
+                ret = ff_packet_list_get_with_raw_span(&si->packet_buffer, pkt, result);
                 goto return_packet;
             }
         }
 
-        ret = read_frame_internal(s, pkt);
+        ret = read_frame_internal(s, pkt, pending);
         if (ret < 0) {
             if (pktl && ret != AVERROR(EAGAIN)) {
                 eof = 1;
@@ -1725,8 +1880,7 @@ int av_read_frame(AVFormatContext *s, AVPacket *pkt)
                 return ret;
         }
 
-        ret = ff_packet_list_put(&si->packet_buffer,
-                                     pkt, NULL, 0);
+        ret = ff_packet_list_put_with_raw_span(&si->packet_buffer, pkt, pending);
         if (ret < 0) {
             av_packet_unref(pkt);
             return ret;
@@ -1735,6 +1889,21 @@ int av_read_frame(AVFormatContext *s, AVPacket *pkt)
 
 return_packet:
     return_packet(s, pkt);
+    return ret;
+}
+
+int av_read_frame(AVFormatContext *s, AVPacket *pkt)
+{
+    return read_frame(s, pkt, NULL);
+}
+
+int av_read_frame_with_raw_span(AVFormatContext *s, AVPacket *pkt, AVPacketRawSpan *span)
+{
+    int ret;
+
+    ret = read_frame(s, pkt, span);
+    if (span && (ret < 0 || !ff_fc_internal(s)->track_raw_span))
+        *span = unknown_raw_span;
     return ret;
 }
 
@@ -1798,7 +1967,8 @@ static int read_stream_raw_packet(AVFormatContext *s, int stream_index, AVPacket
             av_packet_unref(pkt);
             return err;
         }
-        err = handle_new_packet(s, pkt, 1);
+        err = handle_new_packet(s, pkt, 1,
+                                fci->track_raw_span ? &unknown_raw_span : NULL);
         if (err <= 0)
             return err;
     }
@@ -1820,7 +1990,7 @@ static int read_stream_frame(AVFormatContext *s, int stream_index, AVPacket *pkt
             if (ret == AVERROR(EAGAIN))
                 return ret;
             if (sti->parser && sti->need_parsing)
-                parse_packet(s, pkt, stream_index, 1);
+                parse_packet(s, pkt, stream_index, ret);
             break;
         }
         ret = process_packet(s, pkt);
@@ -2798,7 +2968,8 @@ fail:
 
 int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
 {
-    FFFormatContext *const si = ffformatcontext(ic);
+    FormatContextInternal *const fci = ff_fc_internal(ic);
+    FFFormatContext *const si = &fci->fc;
     int count = 0, ret = 0, err;
     int64_t read_size;
     AVPacket *pkt1 = si->pkt;
@@ -2989,7 +3160,9 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
 
         /* NOTE: A new stream can be added there if no header in file
          * (AVFMTCTX_NOHEADER). */
-        ret = read_frame_internal(ic, pkt1);
+        AVPacketRawSpan raw_span;
+        AVPacketRawSpan *const span = fci->track_raw_span ? &raw_span : NULL;
+        ret = read_frame_internal(ic, pkt1, span);
         if (ret == AVERROR(EAGAIN))
             continue;
 
@@ -3000,8 +3173,7 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
         }
 
         if (!(ic->flags & AVFMT_FLAG_NOBUFFER)) {
-            ret = ff_packet_list_put(&si->packet_buffer,
-                                         pkt1, NULL, 0);
+            ret = ff_packet_list_put_with_raw_span(&si->packet_buffer, pkt1, span);
             if (ret < 0)
                 goto unref_then_goto_end;
 

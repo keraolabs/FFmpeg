@@ -306,4 +306,5 @@ const FFCodecParser ff_mpegvideo_parser = {
     .init           = mpegvideo_parse_init,
     .parse          = mpegvideo_parse,
     .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
 };

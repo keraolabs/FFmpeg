@@ -95,6 +95,11 @@ typedef struct FormatContextInternal {
             int chapter_ids_monotonic;
         };
     };
+    char *packet_raw_span_formats;
+    int packet_raw_span;
+    int track_raw_span;
+    int raw_epoch_reset;
+    AVPacketRawSpan raw_input_span;
 } FormatContextInternal;
 
 static av_always_inline FormatContextInternal *ff_fc_internal(AVFormatContext *s)
