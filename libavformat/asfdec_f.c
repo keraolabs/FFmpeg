@@ -91,6 +91,7 @@ typedef struct ASFContext {
     uint64_t data_object_size;           ///< size of the data object
     uint64_t file_packets;
     int64_t fixed_data_end;
+    int fixed_data_invalid;
     int64_t strict_packet_end;
     int index_read;
 
@@ -828,15 +829,18 @@ static int asf_read_header(AVFormatContext *s)
         return AVERROR_EOF;
     asf->data_offset      = avio_tell(pb);
     if ((asf->hdr.flags & 3) == 2 && asf->hdr.min_pktsize &&
-        asf->hdr.min_pktsize == asf->hdr.max_pktsize &&
-        asf->data_object_offset <= INT64_MAX &&
+        asf->hdr.min_pktsize == asf->hdr.max_pktsize)
+        asf->fixed_data_invalid = 1;
+    if (asf->fixed_data_invalid && asf->data_object_offset <= INT64_MAX &&
         asf->data_object_size <= INT64_MAX - asf->data_object_offset &&
         asf->data_object_size >= 26 &&
         !ff_guidcmp(&g, &asf->hdr.guid) && reserved == 0x0101 &&
         data_packets && data_packets == asf->file_packets &&
         data_packets <= (INT64_MAX - 26) / asf->hdr.min_pktsize &&
-        26 + data_packets * asf->hdr.min_pktsize == asf->data_object_size)
+        26 + data_packets * asf->hdr.min_pktsize == asf->data_object_size) {
         asf->fixed_data_end = asf->data_object_offset + asf->data_object_size;
+        asf->fixed_data_invalid = 0;
+    }
     asf->packet_size_left = 0;
 
     for (i = 0; i < 128; i++) {
@@ -1482,8 +1486,14 @@ static int asf_read_packet(AVFormatContext *s, AVPacket *pkt)
 {
     ASFContext *asf = s->priv_data;
 
-    if (asf->strict_packets && (!asf->fixed_data_end || asf->protected_content))
-        return AVERROR_PATCHWELCOME;
+    if (asf->strict_packets) {
+        if (asf->protected_content)
+            return AVERROR_PATCHWELCOME;
+        if (asf->fixed_data_invalid)
+            return AVERROR_INVALIDDATA;
+        if (!asf->fixed_data_end)
+            return AVERROR_PATCHWELCOME;
+    }
 
     for (;;) {
         int ret;
