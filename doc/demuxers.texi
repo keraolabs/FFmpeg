@@ -64,6 +64,13 @@ This demuxer is used to demux ASF files and MMS network streams.
 @table @option
 @item -no_resync_search @var{bool}
 Do not try to resynchronize by looking for a certain optional start code.
+
+@item -strict_packets @var{bool}
+Require a seekable, unencrypted ASF file with fixed-size Data Packets and
+consistent File Properties and Data Object sizes. Fail on incomplete Data
+Packets or Media Objects of an active stream. An optional index after a
+complete Data Object is not required. Compressed payloads, payload
+extensions and audio interleave descrambling are unsupported in this mode.
 @end table
 
 @section astc
