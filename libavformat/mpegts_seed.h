@@ -26,6 +26,9 @@ int avpriv_mpegts_apply_seed(AVFormatContext *s, const FFTSRestartSeed *seed);
 /* The caller must verify this position is an aligned transport packet start. */
 int avpriv_mpegts_begin_local_epoch(AVFormatContext *s, int64_t position);
 int avpriv_mpegts_epoch_live(const AVFormatContext *s);
+/* Returns the certified program epoch and table CRCs while the epoch is live. */
+int avpriv_mpegts_get_epoch(const AVFormatContext *s, AVPacketRawEpoch *epoch,
+                           unsigned *pat_crc, unsigned *pmt_crc);
 int avpriv_mpegts_check_dolby_restart_packet(const AVFormatContext *s, const AVPacket *packet,
                                           const AVPacketRawSpan *span);
 

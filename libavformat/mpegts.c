@@ -3849,6 +3849,19 @@ int avpriv_mpegts_epoch_live(const AVFormatContext *s)
            !fci->raw_epoch_reset && ts->last_pos == avio_tell(s->pb);
 }
 
+int avpriv_mpegts_get_epoch(const AVFormatContext *s, AVPacketRawEpoch *epoch,
+                           unsigned *pat_crc, unsigned *pmt_crc)
+{
+    if (!avpriv_mpegts_epoch_live(s))
+        return AVERROR_INVALIDDATA;
+
+    const MpegTSContext *ts = s->priv_data;
+    *epoch = ts->epoch;
+    *pat_crc = ts->epoch_pat_crc;
+    *pmt_crc = ts->epoch_pmt_crc;
+    return 0;
+}
+
 static int mpegts_probe(const AVProbeData *p)
 {
     const int size = p->buf_size;
