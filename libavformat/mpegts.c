@@ -3638,7 +3638,8 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
         if (ts->stop_parse > 0)
             break;
 
-        if (ts->epoch_seeded && ts->epoch_origin && ts->epoch_checked_end > 0 &&
+        if (ts->epoch_checked_end > 0 && ts->epoch_origin &&
+            ts->epoch_next_pos == ts->epoch_checked_end &&
             avio_tell(s->pb) == ts->epoch_checked_end) {
             ret = AVERROR_EOF;
             break;
@@ -3833,6 +3834,9 @@ int avpriv_mpegts_begin_local_epoch(AVFormatContext *s, int64_t position)
     ts->epoch_pat_seen = 0;
     ts->epoch_first_pid = -1;
     ts->epoch_next_pos = position;
+    const int64_t end = avio_size(s->pb);
+    if (end > position && end % ts->raw_packet_size == 0)
+        ts->epoch_checked_end = end;
     ts->epoch_restart = ts->epoch_pending = 1;
     return 0;
 }
@@ -4090,6 +4094,13 @@ static int mpegts_read_packet(AVFormatContext *s, AVPacket *pkt)
         for (i = 0; i < NB_PID_MAX; i++)
             if (ts->pids[i] && ts->pids[i]->type == MPEGTS_PES) {
                 PESContext *pes = ts->pids[i]->u.pes_filter.opaque;
+                if (ts->epoch_restart && !ts->epoch_seeded &&
+                    ret == AVERROR_EOF && ts->epoch_origin &&
+                    pes->st && pes->st->discard != AVDISCARD_ALL &&
+                    pes->state != MPEGTS_SKIP &&
+                    !(pes->state == MPEGTS_PAYLOAD && !pes->PES_packet_length &&
+                      pes->st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO))
+                    ts->epoch_origin = 0;
                 if (pes->state == MPEGTS_PAYLOAD && pes->data_index > 0) {
                     ret = new_pes_packet(pes, pkt);
                     if (ret < 0)
