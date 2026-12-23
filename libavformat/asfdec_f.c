@@ -1083,8 +1083,6 @@ static int asf_read_frame_header(AVFormatContext *s, AVIOContext *pb)
         av_log(s, AV_LOG_ERROR, "packet_replic_size %d is invalid\n", asf->packet_replic_size);
         return AVERROR_INVALIDDATA;
     }
-    if (asf->strict_packets && (asfst->payload_ext_ct || asf->packet_replic_size == 1))
-        return AVERROR_PATCHWELCOME;
     if (asf->packet_replic_size >= 8) {
         int64_t end = avio_tell(pb) + asf->packet_replic_size;
         AVRational aspect;
@@ -1105,6 +1103,8 @@ static int asf_read_frame_header(AVFormatContext *s, AVIOContext *pb)
             payend = avio_tell(pb) + size;
             if (payend > end) {
                 av_log(s, AV_LOG_ERROR, "too long payload\n");
+                if (asf->strict_packets)
+                    return AVERROR_INVALIDDATA;
                 break;
             }
             switch (p->type) {
@@ -1224,7 +1224,9 @@ static int asf_parse_packet(AVFormatContext *s, AVIOContext *pb, AVPacket *pkt)
         int read;
         if (avio_feof(pb))
             return asf->strict_packets ? AVERROR_INVALIDDATA : AVERROR_EOF;
-        if (asf->packet_size_left < FRAME_HEADER_SIZE ||
+        if (asf->packet_replic_size == 1 && !asf->packet_multi_size)
+            asf->packet_time_start = 0;
+        if (asf->packet_size_left < FRAME_HEADER_SIZE && !asf->packet_time_start ||
             asf->packet_segments < 1 && asf->packet_time_start == 0) {
             int ret = asf->packet_size_left + asf->packet_padsize;
 
@@ -1298,7 +1300,8 @@ static int asf_parse_packet(AVFormatContext *s, AVIOContext *pb, AVPacket *pkt)
         if (asf->strict_packets) {
             if (asf_st->ds_span > 1)
                 return AVERROR_PATCHWELCOME;
-            if (!asf->packet_frag_size || asf->packet_frag_offset != asf_st->frag_offset ||
+            if (!asf->packet_frag_size && asf->packet_replic_size != 1 ||
+                asf->packet_frag_offset != asf_st->frag_offset ||
                 (asf_st->frag_offset && asf_st->seq != asf->packet_seq))
                 return AVERROR_INVALIDDATA;
             asf_st->has_object = 1;
@@ -1311,12 +1314,16 @@ static int asf_parse_packet(AVFormatContext *s, AVIOContext *pb, AVPacket *pkt)
             asf->packet_size_left--;
             asf->packet_multi_size--;
             if (asf->packet_multi_size < asf_st->packet_obj_size) {
+                if (asf->strict_packets)
+                    return AVERROR_INVALIDDATA;
                 asf->packet_time_start = 0;
                 avio_skip(pb, asf->packet_multi_size);
                 asf->packet_size_left -= asf->packet_multi_size;
                 continue;
             }
             asf->packet_multi_size -= asf_st->packet_obj_size;
+            if (!asf_st->packet_obj_size)
+                continue;
         }
 
         if (asf_st->pkt.size != asf_st->packet_obj_size ||
