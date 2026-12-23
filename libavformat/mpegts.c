@@ -224,6 +224,9 @@ struct MpegTSContext {
     int64_t epoch_first_pos;
     int64_t epoch_first_pts;
     int64_t epoch_checked_end;
+    int8_t epoch_seen[NB_PID_MAX];
+    int epoch_head;
+    int epoch_media;
 
     AVStream *epg_stream;
     AVBufferPool* pools[32];
@@ -3332,9 +3335,21 @@ static void sdt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
 static int parse_pcr(int64_t *ppcr_high, int *ppcr_low,
                      const uint8_t *packet);
 
+/* The first packet of a PID has nothing to be discontinuous with. After a
+ * restart, that of the PCR PID still ends the time base of streams before it. */
+static int starts_ts_pid(const MpegTSContext *ts, int pid)
+{
+    const AVFormatContext *s = ts->stream;
+
+    return !ts->epoch_seen[pid] &&
+           (ts->epoch_head || !ts->epoch_media ||
+            !s->nb_programs || s->programs[0]->pcr_pid != pid);
+}
+
 /* handle one TS packet */
 static void observe_ts_epoch(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
 {
+    const int pid = AV_RB16(packet + 1) & 0x1fff;
     const int afc = (packet[3] >> 4) & 3;
     const int len = packet[4];
 
@@ -3346,11 +3361,14 @@ static void observe_ts_epoch(MpegTSContext *ts, const uint8_t *packet, int64_t p
     }
     ts->epoch_packet_pos = pos;
     ts->epoch_next_pos = pos + ts->raw_packet_size;
-    if ((afc & 2) && len && (packet[5] & 0x80)) {
+    if ((afc & 2) && len && (packet[5] & 0x80) && !starts_ts_pid(ts, pid)) {
         ts->epoch.boundary = pos;
         if (ts->epoch_restart)
             ts->epoch_origin = 0;
     }
+    ts->epoch_seen[pid] = 1;
+    if (ts->pids[pid] && ts->pids[pid]->type == MPEGTS_PES)
+        ts->epoch_media = 1;
 }
 
 static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
@@ -3607,6 +3625,9 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
     if (restart || pos != ts->last_pos) {
         int i;
         av_log(ts->stream, AV_LOG_TRACE, "Skipping after seek\n");
+        memset(ts->epoch_seen, 0, sizeof(ts->epoch_seen));
+        ts->epoch_head  = !pos;
+        ts->epoch_media = 0;
         /* seek detected, flush pes buffer */
         for (i = 0; i < NB_PID_MAX; i++) {
             if (ts->pids[i]) {
