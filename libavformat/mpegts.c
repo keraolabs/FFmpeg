@@ -33,6 +33,7 @@
 #include "libavutil/avassert.h"
 #include "libavutil/dovi_meta.h"
 #include "libavcodec/bytestream.h"
+#include "libavcodec/dca.h"
 #include "libavcodec/defs.h"
 #include "libavcodec/get_bits.h"
 #include "libavcodec/mpegaudiodecheader.h"
@@ -3691,11 +3692,6 @@ static int restart_dolby(enum AVCodecID codec_id)
     return codec_id == AV_CODEC_ID_AC3 || codec_id == AV_CODEC_ID_EAC3;
 }
 
-static int restart_mpegaudio(enum AVCodecID codec_id)
-{
-    return codec_id == AV_CODEC_ID_MP2 || codec_id == AV_CODEC_ID_MP3;
-}
-
 static int mpegaudio_frame_complete(enum AVCodecID codec_id, const uint8_t *buf, int size)
 {
     MPADecodeHeader2 *header = NULL;
@@ -3706,15 +3702,51 @@ static int mpegaudio_frame_complete(enum AVCodecID codec_id, const uint8_t *buf,
     return complete;
 }
 
+static int latm_frame_complete(const uint8_t *buf, int size)
+{
+    return size >= 3 && AV_RB24(buf) >> 13 == 0x2b7 && (AV_RB24(buf) & 0x1fff) + 3 == size;
+}
+
+static int adts_frame_complete(const uint8_t *buf, int size)
+{
+    return size >= 7 && buf[0] == 0xff && (buf[1] & 0xf6) == 0xf0 &&
+           (((buf[3] & 3) << 11) | (buf[4] << 3) | (buf[5] >> 5)) == size;
+}
+
+static int restart_frame_complete(enum AVCodecID codec_id, const uint8_t *buf, int size)
+{
+    switch (codec_id) {
+    case AV_CODEC_ID_AAC:
+        return adts_frame_complete(buf, size);
+    case AV_CODEC_ID_AAC_LATM:
+        return latm_frame_complete(buf, size);
+    case AV_CODEC_ID_AC3:
+    case AV_CODEC_ID_EAC3:
+        return avpriv_ac3_syncframe_complete(codec_id, buf, size);
+    case AV_CODEC_ID_MP2:
+    case AV_CODEC_ID_MP3:
+        return mpegaudio_frame_complete(codec_id, buf, size);
+    case AV_CODEC_ID_DTS:
+        return avpriv_dca_frame_complete(buf, size);
+    default:
+        return 0;
+    }
+}
+
+static int restart_codec(enum AVCodecID codec_id)
+{
+    return codec_id == AV_CODEC_ID_AAC || codec_id == AV_CODEC_ID_AAC_LATM ||
+           codec_id == AV_CODEC_ID_MP2 || codec_id == AV_CODEC_ID_MP3 ||
+           codec_id == AV_CODEC_ID_DTS || restart_dolby(codec_id);
+}
+
 static AVStream *restart_audio(const MpegTSContext *ts, int pid)
 {
     if (pid < 0 || pid >= NB_PID_MAX || !ts->pids[pid] || ts->pids[pid]->type != MPEGTS_PES)
         return NULL;
     const PESContext *pes = ts->pids[pid]->u.pes_filter.opaque;
     AVStream *st = pes->st;
-    if (!st || st->id != pid || (st->codecpar->codec_id != AV_CODEC_ID_AAC &&
-                               !restart_dolby(st->codecpar->codec_id) &&
-                               !restart_mpegaudio(st->codecpar->codec_id)) ||
+    if (!st || st->id != pid || !restart_codec(st->codecpar->codec_id) ||
         !pes_epoch(pes).valid || st->pts_wrap_bits != 33)
         return NULL;
     return st;
@@ -3757,16 +3789,10 @@ int avpriv_mpegts_capture_seed(const AVFormatContext *s, const AVPacket *anchor,
     if (!st || st->index != anchor->stream_index || !st->codecpar->sample_rate ||
         cffstream(st)->pts_wrap_reference == AV_NOPTS_VALUE)
         return AVERROR_INVALIDDATA;
-    if (restart_dolby(st->codecpar->codec_id)) {
-        if (avpriv_mpegts_check_dolby_restart_packet(s, anchor, span) < 0)
-            return AVERROR_INVALIDDATA;
-    } else if (restart_mpegaudio(st->codecpar->codec_id)) {
-        if (!mpegaudio_frame_complete(st->codecpar->codec_id, anchor->data, anchor->size))
-            return AVERROR_INVALIDDATA;
-    } else if (anchor->size < 7 || anchor->data[0] != 0xff || (anchor->data[1] & 0xf6) != 0xf0 ||
-               (((anchor->data[3] & 3) << 11) | (anchor->data[4] << 3) | (anchor->data[5] >> 5)) != anchor->size) {
+    if (!restart_frame_complete(st->codecpar->codec_id, anchor->data, anchor->size) ||
+        (restart_dolby(st->codecpar->codec_id) &&
+         avpriv_mpegts_check_dolby_restart_packet(s, anchor, span) < 0))
         return AVERROR_INVALIDDATA;
-    }
     *seed = (FFTSRestartSeed) {
         .primary = s,
         .stream_index = st->index,
