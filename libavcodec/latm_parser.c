@@ -109,5 +109,6 @@ const FFCodecParser ff_aac_latm_parser = {
     PARSER_CODEC_LIST(AV_CODEC_ID_AAC_LATM),
     .priv_data_size = sizeof(LATMParseContext),
     .parse          = latm_parse,
-    .close          = ff_parse_close
+    .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
 };

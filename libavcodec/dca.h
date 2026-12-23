@@ -216,6 +216,13 @@ int avpriv_dca_convert_bitstream(const uint8_t *src, int src_size, uint8_t *dst,
 int avpriv_dca_parse_core_frame_header(DCACoreFrameHeader *h, const uint8_t *buf, int size);
 
 /**
+ * Check whether a buffer holds exactly one 16-bit big-endian frame: its core, if
+ * it has one, and its extension substreams.
+ * @return nonzero if it does, 0 otherwise
+ */
+int avpriv_dca_frame_complete(const uint8_t *buf, int size);
+
+/**
  * Parse and validate core frame header
  * @param[out] h   Pointer to struct where header info is written.
  * @param[in]  gbc BitContext containing the first 120 bits of the frame.

@@ -26,6 +26,8 @@
 #include <string.h>
 
 #include "libavutil/error.h"
+#include "libavutil/intreadwrite.h"
+#include "libavutil/macros.h"
 
 #include "dca.h"
 #include "dca_core.h"
@@ -154,4 +156,25 @@ int avpriv_dca_parse_core_frame_header(DCACoreFrameHeader *h, const uint8_t *buf
         return AVERROR_INVALIDDATA;
 
     return 0;
+}
+
+int avpriv_dca_frame_complete(const uint8_t *buf, int size)
+{
+    int pos = 0;
+
+    if (size >= 4 && AV_RB32(buf) == DCA_SYNCWORD_CORE_BE) {
+        DCACoreFrameHeader h;
+        if (avpriv_dca_parse_core_frame_header(&h, buf, size) < 0)
+            return 0;
+        if (h.frame_size == size)
+            return 1;
+        pos = FFALIGN(h.frame_size, 4);
+    }
+
+    while (size - pos >= 10 && AV_RB32(buf + pos) == DCA_SYNCWORD_SUBSTREAM) {
+        const uint64_t header = AV_RB64(buf + pos + 2);
+        pos += (header >> 37 & 1 ? header >> 5 & 0xfffff : header >> 13 & 0xffff) + 1;
+    }
+
+    return pos && pos == size;
 }

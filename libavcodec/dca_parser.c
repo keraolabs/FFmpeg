@@ -345,10 +345,18 @@ static int dca_parse(AVCodecParserContext *s, AVCodecContext *avctx,
     return next;
 }
 
+static int dca_eof_frame_complete(const AVCodecParserContext *s,
+                                  const uint8_t *buf, int size)
+{
+    return avpriv_dca_frame_complete(buf, size);
+}
+
 const FFCodecParser ff_dca_parser = {
     PARSER_CODEC_LIST(AV_CODEC_ID_DTS),
     .priv_data_size = sizeof(DCAParseContext),
     .init           = dca_parse_init,
     .parse          = dca_parse,
     .close          = ff_parse_close,
+    .exact_frame_offsets = 1,
+    .eof_frame_complete = dca_eof_frame_complete,
 };
