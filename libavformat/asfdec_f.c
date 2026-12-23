@@ -1685,6 +1685,10 @@ static int asf_build_simple_index(AVFormatContext *s, int stream_index)
                 goto end;
             }
 
+            /* some files store -1 for intervals without a packet */
+            if (pktnum < 0)
+                continue;
+
             if (pos != last_pos) {
                 av_log(s, AV_LOG_DEBUG, "pktnum:%d, pktct:%d  pts: %"PRId64"\n",
                        pktnum, pktct, index_pts);
