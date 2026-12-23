@@ -436,25 +436,23 @@ int64_t ff_gen_search(AVFormatContext *s, int stream_index, int64_t target_ts,
     av_assert0(ts_min < ts_max);
 
     no_change = 0;
-    while (pos_min < pos_limit) {
+    for (int reads = 0; pos_min < pos_limit; reads++) {
         av_log(s, AV_LOG_TRACE,
                 "pos_min=0x%"PRIx64" pos_max=0x%"PRIx64" dts_min=%s dts_max=%s\n",
                 pos_min, pos_max, av_ts2str(ts_min), av_ts2str(ts_max));
         av_assert0(pos_limit <= pos_max);
 
-        if (no_change == 0) {
+        if (reads < 6 || reads & 1) {
             int64_t approximate_keyframe_distance = pos_max - pos_limit;
-            // interpolate position (better than dichotomy)
+            /* interpolate position (better than dichotomy), and step back
+             * twice as far each time nothing before pos_max was found */
             pos = av_rescale(target_ts - ts_min, pos_max - pos_min,
-                             ts_max - ts_min) +
-                  pos_min - approximate_keyframe_distance;
-        } else if (no_change == 1) {
-            // bisection if interpolation did not change min / max pos last time
-            pos = (pos_min + pos_limit) >> 1;
+                             ts_max - ts_min) + pos_min;
+            pos = FFMIN(pos, pos_limit) -
+                  (approximate_keyframe_distance << no_change);
         } else {
-            /* linear search if bisection failed, can only happen if there
-             * are very few or no keyframes between min/max */
-            pos = pos_min;
+            // after six reads, alternate with bisection
+            pos = (pos_min + pos_limit) >> 1;
         }
         if (pos <= pos_min)
             pos = pos_min + 1;
