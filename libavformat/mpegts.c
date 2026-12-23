@@ -3478,6 +3478,9 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
         int ret;
         // Note: The position here points actually behind the current packet.
         if (tss->type == MPEGTS_PES) {
+            /* a local epoch starts once its tables are complete */
+            if (ts->epoch_restart && ts->epoch_origin && !ts->epoch.valid)
+                return 0;
             if ((ret = tss->u.pes_filter.pes_cb(tss, p, p_end - p, is_start,
                                                 pos - ts->raw_packet_size)) < 0)
                 return ret;
