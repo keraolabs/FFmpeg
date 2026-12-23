@@ -3125,7 +3125,8 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
                 (!(ic->iformat->flags & AVFMT_NOTIMESTAMPS) || sti->need_parsing == AVSTREAM_PARSE_FULL_RAW) &&
                 sti->codec_info_nb_frames < ((st->disposition & AV_DISPOSITION_ATTACHED_PIC) ? 1 : ic->max_ts_probe) &&
                 (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO ||
-                 st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO))
+                 st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO ||
+                 sti->request_probe > 0))
                 break;
         }
         analyzed_all_streams = 0;
