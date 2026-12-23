@@ -3755,8 +3755,8 @@ static AVStream *restart_audio(const MpegTSContext *ts, int pid)
     return st;
 }
 
-int avpriv_mpegts_check_dolby_restart_packet(const AVFormatContext *s, const AVPacket *packet,
-                                          const AVPacketRawSpan *span)
+static int check_dolby_restart_packet(const AVFormatContext *s, const AVPacket *packet,
+                                      const AVPacketRawSpan *span)
 {
     const MpegTSContext *ts = restart_context(s);
     if (!ts || !avpriv_mpegts_epoch_live(s) || !span->epoch.valid ||
@@ -3794,7 +3794,7 @@ int avpriv_mpegts_capture_seed(const AVFormatContext *s, const AVPacket *anchor,
         return AVERROR_INVALIDDATA;
     if (!restart_frame_complete(st->codecpar->codec_id, anchor->data, anchor->size) ||
         (restart_dolby(st->codecpar->codec_id) &&
-         avpriv_mpegts_check_dolby_restart_packet(s, anchor, span) < 0))
+         check_dolby_restart_packet(s, anchor, span) < 0))
         return AVERROR_INVALIDDATA;
     *seed = (FFTSRestartSeed) {
         .primary = s,
