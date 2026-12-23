@@ -84,6 +84,18 @@ mkdir <build> && cd <build>
 make -j fate-stream-read SAMPLES=<samples>
 ```
 
+## Raw packet spans
+
+The patch adds `av_read_frame_with_raw_span()` to `libavformat`, declared in `libavformat/avformat.h` with its full contract (lavf 63.18.100, see `doc/APIchanges`). It returns the packet `av_read_frame()` would return and says which raw demuxer packets its bytes came from. The input option `packet_raw_span` turns the tracking on before the input is opened, and `packet_raw_span_formats` limits it to the listed demuxers. kerao reads some local files through a second, independent context when another stream's queue is full, and uses the span to prove that this context starts on a whole packet.
+
+A packet's PTS in `source_pts` is the one its own raw packet stored, so a caller can tell a stored time from one the parser derived.
+
+For MPEG transport streams the span also carries the epoch of the program: the position of the last observed change of its tables, with their PIDs and version. `libavformat/mpegts_seed.h` declares the functions a second context uses to restart inside that epoch at a verified packet. They are exported as `avpriv_` symbols for kerao and aren't part of the public API.
+
+## Strict ASF packets
+
+The `strict_packets` option of the ASF demuxer (see `doc/demuxers.texi`) fails on an incomplete Data Packet or Media Object instead of searching for the next one, so a caller that starts in the middle of a file knows its first object is whole.
+
 ## Dependencies
 
 `libavcodec` links these statically. Each build clones them into a temporary directory and stops if the checked-out commit differs from the pin in `kerao/deps.py`.

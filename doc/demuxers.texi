@@ -69,8 +69,8 @@ Do not try to resynchronize by looking for a certain optional start code.
 Require a seekable, unencrypted ASF file with fixed-size Data Packets and
 consistent File Properties and Data Object sizes. Fail on incomplete Data
 Packets or Media Objects of an active stream. An optional index after a
-complete Data Object is not required. Compressed payloads, payload
-extensions and audio interleave descrambling are unsupported in this mode.
+complete Data Object is not required. Audio interleave descrambling is
+unsupported in this mode.
 @end table
 
 @section astc
