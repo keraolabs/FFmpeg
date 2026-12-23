@@ -4327,7 +4327,9 @@ static int matroska_parse_block(MatroskaDemuxContext *matroska, AVBufferRef *buf
         return 0;
     }
 
-    if (st->discard >= AVDISCARD_ALL)
+    /* Whether a subtitle is a keyframe depends on the ones before it. */
+    if (st->discard >= AVDISCARD_ALL &&
+        track->type == MATROSKA_TRACK_TYPE_SUBTITLE)
         return res;
     if (block_duration > INT64_MAX)
         block_duration = INT64_MAX;
@@ -4352,6 +4354,9 @@ static int matroska_parse_block(MatroskaDemuxContext *matroska, AVBufferRef *buf
                                AVINDEX_KEYFRAME);
         }
     }
+
+    if (st->discard >= AVDISCARD_ALL)
+        return res;
 
     if (matroska->skip_to_keyframe &&
         track->type != MATROSKA_TRACK_TYPE_SUBTITLE) {
