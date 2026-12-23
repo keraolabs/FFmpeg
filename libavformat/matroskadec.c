@@ -38,6 +38,7 @@
 #include "libavutil/avstring.h"
 #include "libavutil/base64.h"
 #include "libavutil/bprint.h"
+#include "libavutil/crc.h"
 #include "libavutil/dict.h"
 #include "libavutil/display.h"
 #include "libavutil/hdr_dynamic_metadata.h"
@@ -2783,6 +2784,8 @@ static int mka_parse_audio_codec(MatroskaTrack *track, AVCodecParameters *par,
         bytestream_put_le32(&ptr, av_rescale(matroska->duration * matroska->time_scale,
                                              track->audio.out_samplerate,
                                              AV_TIME_BASE * 1000));
+        bytestream_put_le32(&ptr, av_crc(av_crc_get_table(AV_CRC_32_IEEE_LE), UINT32_MAX,
+                                         extradata, ptr - extradata) ^ UINT32_MAX);
         break;
     }
     case AV_CODEC_ID_RA_144:
