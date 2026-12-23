@@ -234,7 +234,7 @@ static int tta_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     TTAContext *s = avctx->priv_data;
     GetBitContext gb;
     int i, ret;
-    int cur_chan = 0, framelen = s->frame_length;
+    int cur_chan = 0, framelen = s->frame_length, end = 0;
     uint32_t *p;
 
     if (avctx->err_recognition & AV_EF_CRCCHECK) {
@@ -286,16 +286,12 @@ static int tta_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             unary--;
         }
 
-        if (get_bits_left(&gb) < k) {
-            ret = AVERROR_INVALIDDATA;
-            goto error;
-        }
+        if (get_bits_left(&gb) < k)
+            break;
 
         if (k) {
-            if (k > MIN_CACHE_BITS || unary > INT32_MAX >> k) {
-                ret = AVERROR_INVALIDDATA;
-                goto error;
-            }
+            if (k > MIN_CACHE_BITS || unary > INT32_MAX >> k)
+                break;
             value = (unary << k) + get_bits(&gb, k);
         } else
             value = unary;
@@ -348,20 +344,26 @@ static int tta_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             }
             cur_chan = 0;
             i++;
-            // check for last frame
-            if (i == s->last_frame_length && get_bits_left(&gb) / 8 == 4) {
-                frame->nb_samples = framelen = s->last_frame_length;
-                break;
+            // only the frame crc is left: the last frame can end here
+            if (get_bits_left(&gb) / 8 == 4) {
+                end = i;
+                if (i == s->last_frame_length) {
+                    frame->nb_samples = framelen = s->last_frame_length;
+                    break;
+                }
             }
         }
     }
 
     align_get_bits(&gb);
-    if (get_bits_left(&gb) < 32) {
-        ret = AVERROR_INVALIDDATA;
-        goto error;
+    if (i < framelen || get_bits_left(&gb) < 32) {
+        // the header can give a wrong total length, e.g. from Matroska
+        if (!end || tta_check_crc(s, buf, buf_size - 4)) {
+            ret = AVERROR_INVALIDDATA;
+            goto error;
+        }
+        frame->nb_samples = framelen = end;
     }
-    skip_bits_long(&gb, 32); // frame crc
 
     // convert to output buffer
     switch (s->bps) {
