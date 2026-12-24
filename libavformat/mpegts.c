@@ -1296,10 +1296,9 @@ static AVBufferRef *buffer_pool_get(MpegTSContext *ts, int size)
 static AVPacketRawEpoch pes_epoch(const PESContext *pes)
 {
     MpegTSContext *ts = pes->ts;
-    const struct Program *program = ts->prg;
+    const struct Program *program = get_program(ts, ts->epoch.program);
 
-    if (ts->epoch_origin && ts->epoch.valid && pes->st &&
-        ts->nb_prg == 1 && program->id == ts->epoch.program) {
+    if (ts->epoch_origin && ts->epoch.valid && pes->st && program) {
         for (unsigned i = 0; i < program->nb_streams; i++) {
             if (program->streams[i].idx == pes->st->index) {
                 AVPacketRawEpoch epoch = ts->epoch;
@@ -2885,6 +2884,11 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         return;
     if (prg && prg->nb_pids && prg->pids[0] != ts->current_pid)
         return;
+    /* a PAT can list programs that are not in the file */
+    if (ts->epoch_origin && ts->epoch_pat_seen && !ts->epoch.program && prg) {
+        ts->epoch.program   = h->id;
+        ts->epoch.table_pid = filter->pid;
+    }
     track_epoch = ts->epoch_origin && ts->epoch_pat_seen &&
                   filter->pid == ts->epoch.table_pid && h->id == ts->epoch.program;
     had_epoch = ts->epoch.valid;
@@ -3163,19 +3167,21 @@ static void pat_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
     }
     ts->nb_prg = nb_prg;
     if (ts->epoch_origin) {
-        if (nb_prg != 1 || h->sec_num || h->last_sec_num || p != p_end) {
+        if (!nb_prg || h->sec_num || h->last_sec_num || p != p_end) {
             ts->epoch_origin = 0;
         } else {
+            const struct Program *prg = nb_prg == 1 ? ts->prg :
+                                        get_program(ts, ts->epoch.program);
             if (ts->epoch_pat_seen && ts->epoch_pat_crc != tssf->crc) {
                 ts->epoch.boundary = ts->epoch_packet_pos;
                 if (ts->epoch_restart)
                     ts->epoch_origin = 0;
             }
-            if (!ts->epoch_pat_seen || ts->epoch.program != ts->prg[0].id ||
-                ts->epoch.table_pid != ts->prg[0].pids[0])
+            if (!ts->epoch_pat_seen || !prg || ts->epoch.program != prg->id ||
+                ts->epoch.table_pid != prg->pids[0])
                 ts->epoch.valid = 0;
-            ts->epoch.program = ts->prg[0].id;
-            ts->epoch.table_pid = ts->prg[0].pids[0];
+            ts->epoch.program   = prg ? prg->id : 0;
+            ts->epoch.table_pid = prg ? prg->pids[0] : 0;
             ts->epoch_pat_crc = tssf->crc;
             ts->epoch_pat_seen = 1;
         }
@@ -3342,9 +3348,14 @@ static int starts_ts_pid(const MpegTSContext *ts, int pid)
 {
     const AVFormatContext *s = ts->stream;
 
-    return !ts->epoch_seen[pid] &&
-           (ts->epoch_head || !ts->epoch_media ||
-            !s->nb_programs || s->programs[0]->pcr_pid != pid);
+    if (ts->epoch_seen[pid])
+        return 0;
+    if (ts->epoch_head || !ts->epoch_media)
+        return 1;
+    for (unsigned i = 0; i < s->nb_programs; i++)
+        if (s->programs[i]->id == ts->epoch.program)
+            return s->programs[i]->pcr_pid != pid;
+    return 1;
 }
 
 /* handle one TS packet */
@@ -3629,7 +3640,8 @@ static int handle_packets(MpegTSContext *ts, int64_t nb_packets)
             ts->epoch_origin = pos == ts->epoch_next_pos;
             fci->raw_epoch_reset = 0;
         } else if (fci->raw_epoch_reset || pos != ts->last_pos) {
-            ts->epoch = (AVPacketRawEpoch){ 0 };
+            ts->epoch = (AVPacketRawEpoch){ .program   = ts->epoch.program,
+                                            .table_pid = ts->epoch.table_pid };
             ts->epoch_pat_seen = 0;
             ts->epoch_next_pos = pos;
             ts->epoch_origin = !ts->epoch_restart && pos == 0 &&
@@ -3721,7 +3733,7 @@ static MpegTSContext *restart_context(const AVFormatContext *s)
 
 static int restart_program_matches(const MpegTSContext *ts, const FFTSRestartSeed *seed)
 {
-    return ts && ts->epoch_origin && ts->epoch.valid && ts->nb_prg == 1 &&
+    return ts && ts->epoch_origin && ts->epoch.valid &&
            ts->raw_packet_size == seed->stride && ts->epoch.program == seed->epoch.program &&
            ts->epoch.table_pid == seed->epoch.table_pid &&
            ts->epoch.table_version == seed->epoch.table_version &&
@@ -3917,7 +3929,8 @@ int avpriv_mpegts_begin_local_epoch(AVFormatContext *s, int64_t position)
         return ret;
     if (avio_tell(s->pb) != position)
         return AVERROR_INVALIDDATA;
-    ts->epoch = (AVPacketRawEpoch){ .boundary = position };
+    ts->epoch.boundary = position;
+    ts->epoch.valid    = 0;
     ts->epoch_pat_seen = 0;
     ts->epoch_first_pid = -1;
     ts->epoch_next_pos = position;
