@@ -47,7 +47,7 @@
 0,     136800,     140400,     3600,      754, 0xab1c815e, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     140400,     158400,     3600,     5328, 0xd2c55ac6, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     144000,     151200,     3600,     1271, 0x46006870, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
-0,     147600,     147600,     3600,      849, 0x94dc99c7, F=0x2, S=1, MPEGTS Stream ID,        1, 0x00e000e0
+0,     147600,     147600,     3600,      849, 0x94dc99c7, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     151200,     154800,     3600,      753, 0xf4236cab, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     154800,     172800,     3600,    25876, 0xb4305be7, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     158400,     165600,     3600,     1206, 0x8ce84344, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
@@ -71,7 +71,7 @@
 0,     223200,     226800,     3600,      809, 0x84e37fee, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     226800,     244800,     3600,     4541, 0xd4e5c0de, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     230400,     237600,     3600,     1545, 0x0099fc98, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
-0,     234000,     234000,     3600,      929, 0xfd72d049, F=0x2, S=1, MPEGTS Stream ID,        1, 0x00e000e0
+0,     234000,     234000,     3600,      929, 0xfd72d049, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     237600,     241200,     3600,      829, 0xcfda9e96, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     241200,     259200,     3600,    24271, 0x9c472b6a, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     244800,     252000,     3600,     1422, 0xcde6cc34, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
@@ -95,7 +95,7 @@
 0,     309600,     313200,     3600,      829, 0xffd795cd, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     313200,     331200,     3600,     5352, 0x59997996, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     316800,     324000,     3600,     1501, 0xb3b8f001, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
-0,     320400,     320400,     3600,      941, 0x92b0cb18, F=0x2, S=1, MPEGTS Stream ID,        1, 0x00e000e0
+0,     320400,     320400,     3600,      941, 0x92b0cb18, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     324000,     327600,     3600,      823, 0x3d548355, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     327600,     345600,     3600,    24093, 0xcc0ba2f4, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     331200,     338400,     3600,     1582, 0x4f5d1049, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
@@ -119,7 +119,7 @@
 0,     396000,     399600,     3600,      199, 0x79b06355, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     399600,     417600,     3600,     1862, 0x22a2a06c, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     403200,     410400,     3600,      359, 0x11bdae52, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
-0,     406800,     406800,     3600,      235, 0xbec26964, F=0x2, S=1, MPEGTS Stream ID,        1, 0x00e000e0
+0,     406800,     406800,     3600,      235, 0xbec26964, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     410400,     414000,     3600,      221, 0x8380682c, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     414000,     432000,     3600,    22639, 0x1809fe6b, S=1, MPEGTS Stream ID,        1, 0x00e000e0
 0,     417600,     424800,     3600,      383, 0x4f3bb571, F=0x0, S=1, MPEGTS Stream ID,        1, 0x00e000e0

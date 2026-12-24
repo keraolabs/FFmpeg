@@ -110,6 +110,7 @@ struct MpegTSFilter {
     int es_id;
     int last_cc; /* last cc code (-1 if first packet) */
     uint8_t last_packet[TS_PACKET_SIZE];
+    unsigned segment; ///< MpegTSContext.segment at the last packet
     int64_t last_pcr;
     int discard;
     enum MpegTSFilterType type;
@@ -228,6 +229,8 @@ struct MpegTSContext {
     int8_t epoch_seen[NB_PID_MAX];
     int epoch_head;
     int epoch_media;
+
+    unsigned segment; ///< number of PATs that can start a segment
 
     AVStream *epg_stream;
     AVBufferPool* pools[32];
@@ -3437,8 +3440,16 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
             tss->last_cc < 0 ||
             expected_cc == cc;
 
+    /* Segments stored one after another can each start their counters at zero.
+     * Such a segment starts with a PAT, and every PID starts a new unit in its
+     * first packet after it. */
+    if (pid == PAT_PID && is_start && !cc)
+        ts->segment++;
     if (!cc_ok && repeats_last_packet(tss, packet))
         return 0;
+    if (is_start && !cc && tss->segment != ts->segment)
+        cc_ok = 1;
+    tss->segment = ts->segment;
     tss->last_cc = cc;
     memcpy(tss->last_packet, packet, TS_PACKET_SIZE);
     if (!cc_ok) {
