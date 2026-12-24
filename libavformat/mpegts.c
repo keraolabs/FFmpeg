@@ -2867,7 +2867,9 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         return;
     if (!h->current_next)
         return;
-    if (skip_identical(h, tssf))
+    /* an epoch starts at a PAT and needs a PMT after it */
+    if (skip_identical(h, tssf) &&
+        !(ts->epoch_origin && ts->epoch_pat_seen && !ts->epoch.valid))
         return;
 
     av_log(ts->stream, AV_LOG_TRACE, "sid=0x%x sec_num=%d/%d version=%d tid=%d\n",
