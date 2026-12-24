@@ -109,6 +109,7 @@ struct MpegTSFilter {
     int pid;
     int es_id;
     int last_cc; /* last cc code (-1 if first packet) */
+    uint8_t last_packet[TS_PACKET_SIZE];
     int64_t last_pcr;
     int discard;
     enum MpegTSFilterType type;
@@ -3371,6 +3372,19 @@ static void observe_ts_epoch(MpegTSContext *ts, const uint8_t *packet, int64_t p
         ts->epoch_media = 1;
 }
 
+/**
+ * A packet can be sent twice in a row with the same continuity counter
+ * (ISO/IEC 13818-1, 2.4.3.3). Only its PCR can differ.
+ */
+static int repeats_last_packet(const MpegTSFilter *tss, const uint8_t *packet)
+{
+    int has_pcr = (packet[3] & 0x20) && packet[4] >= 7 && (packet[5] & 0x10);
+    int skip    = has_pcr ? 12 : 6;
+
+    return !memcmp(packet, tss->last_packet, 6) &&
+           !memcmp(packet + skip, tss->last_packet + skip, TS_PACKET_SIZE - skip);
+}
+
 static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
 {
     MpegTSFilter *tss;
@@ -3412,7 +3426,10 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
             tss->last_cc < 0 ||
             expected_cc == cc;
 
+    if (!cc_ok && repeats_last_packet(tss, packet))
+        return 0;
     tss->last_cc = cc;
+    memcpy(tss->last_packet, packet, TS_PACKET_SIZE);
     if (!cc_ok) {
         if (ts->epoch_origin)
             ts->epoch_origin = 0;
