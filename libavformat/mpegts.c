@@ -3442,7 +3442,7 @@ static int handle_packet(MpegTSContext *ts, const uint8_t *packet, int64_t pos)
     tss->last_cc = cc;
     memcpy(tss->last_packet, packet, TS_PACKET_SIZE);
     if (!cc_ok) {
-        if (ts->epoch_origin)
+        if (tss->type == MPEGTS_PES || pid == PAT_PID || pid == ts->epoch.table_pid)
             ts->epoch_origin = 0;
         av_log(ts->stream, AV_LOG_DEBUG,
                "Continuity check failed for pid %d expected %d got %d\n",
