@@ -108,8 +108,10 @@ int avpriv_ac3_parse_header(AC3HeaderInfo **hdr, const uint8_t *buf,
 
 int ff_ac3_find_syncword(const uint8_t *buf, int buf_size);
 
-/** Check one complete AC-3 or independent E-AC-3 syncframe and its CRC. */
-int avpriv_ac3_syncframe_complete(enum AVCodecID codec_id,
-                                  const uint8_t *buf, int size);
+/**
+ * Whether the buffer holds exactly one AC-3 or independent E-AC-3 syncframe
+ * and the dependent E-AC-3 syncframes that extend it, each with a valid CRC.
+ */
+int avpriv_ac3_frame_complete(const uint8_t *buf, int size);
 
 #endif /* AVCODEC_AC3_PARSER_INTERNAL_H */

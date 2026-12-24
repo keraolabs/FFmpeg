@@ -3788,7 +3788,7 @@ static int restart_frame_complete(enum AVCodecID codec_id, const uint8_t *buf, i
         return latm_frame_complete(buf, size);
     case AV_CODEC_ID_AC3:
     case AV_CODEC_ID_EAC3:
-        return avpriv_ac3_syncframe_complete(codec_id, buf, size);
+        return avpriv_ac3_frame_complete(buf, size);
     case AV_CODEC_ID_MP2:
     case AV_CODEC_ID_MP3:
         return mpegaudio_frame_complete(codec_id, buf, size);
@@ -3833,8 +3833,7 @@ static int check_dolby_restart_packet(const AVFormatContext *s, const AVPacket *
     const AVStream *st = restart_audio(ts, span->epoch.stream_pid);
     if (!st || st->index != packet->stream_index || !restart_dolby(st->codecpar->codec_id))
         return AVERROR_INVALIDDATA;
-    return avpriv_ac3_syncframe_complete(st->codecpar->codec_id, packet->data, packet->size)
-           ? 0 : AVERROR_INVALIDDATA;
+    return avpriv_ac3_frame_complete(packet->data, packet->size) ? 0 : AVERROR_INVALIDDATA;
 }
 
 int avpriv_mpegts_capture_seed(const AVFormatContext *s, const AVPacket *anchor,
