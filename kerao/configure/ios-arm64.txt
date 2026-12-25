@@ -222,12 +222,12 @@ Enabled encoders:
 Enabled hwaccels:
 
 Enabled parsers:
-aac                     h264                    opus
-aac_latm                hevc                    vc1
-ac3                     mlp                     vorbis
-av1                     mpeg4video              vp9
-dca                     mpegaudio
-flac                    mpegvideo
+aac                     gsm                     mpegvideo
+aac_latm                h264                    opus
+ac3                     hevc                    vc1
+av1                     mlp                     vorbis
+dca                     mpeg4video              vp9
+flac                    mpegaudio
 
 Enabled demuxers:
 aac                     flac                    mpegts

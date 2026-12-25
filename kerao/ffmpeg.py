@@ -34,7 +34,7 @@ DEMUXERS = (
 )
 PARSERS = dict.fromkeys(
     (
-        "aac", "aac_latm", "ac3", "av1", "dca", "flac", "h264", "hevc",
+        "aac", "aac_latm", "ac3", "av1", "dca", "flac", "gsm", "h264", "hevc",
         "mlp", "mpeg4video", "mpegaudio", "mpegvideo", "opus", "vc1", "vorbis", "vp9",
     ),
     "",
